@@ -6,6 +6,7 @@
 
 安全体检 · 临时 root 终端 · SSH 公钥清理 · Home Assistant 保活 · HyperWeb 本地可视化控制台
 
+[![CI](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-v0.4.0-0D6EFF?style=flat-square)](pyproject.toml)
 [![Python](https://img.shields.io/badge/Python-3.9%E2%80%933.14-3776AB?style=flat-square)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-2E7D32?style=flat-square)](pyproject.toml)
@@ -24,6 +25,10 @@
 - **零安装、零依赖**：纯 Python 3.9–3.14 标准库实现，无需 `pip install`，Windows 下直接双击 `运行.cmd` 无黑框拉起最大化横屏控制台。
 - **小白友好三流程**：顶部状态条自动检测本地桌面端证书与设备状态；一次全局体检三页共享，左侧分段切换 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活**，配「下一步推荐」直达主按钮与「使用说明」手册。
 - **安全可逆**：证书、令牌与 WebDAV 口令只在内存使用不落盘；5 档底层护栏 + 写前二次确认；提权流程用 `try/finally` 兜底，跑完自动还原官方目录并逐项校验指纹。
+
+## 界面预览
+
+![MiNAS-tools 本地可视化控制台（无真实设备数据演示态）](docs/preview.png)
 
 ## 30 秒上手
 

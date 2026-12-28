@@ -168,18 +168,15 @@ class AssetsTests(unittest.TestCase):
                 self.assertEqual(c06_03_assets.browser_profile_dir(),
                                  Path(tmp) / "webui-profile")
         with tempfile.TemporaryDirectory(prefix="minas-local-") as tmp:
-            with mock.patch.object(c06_03_assets.os, "name", "nt"), \
-                    mock.patch.dict(os.environ, {"MINAS_HOME": "", "LOCALAPPDATA": tmp},
-                                     clear=False):
-                self.assertEqual(c06_03_assets.browser_profile_dir(),
+            with mock.patch.dict(os.environ, {"MINAS_HOME": "", "LOCALAPPDATA": tmp},
+                                 clear=False):
+                self.assertEqual(c06_03_assets.browser_profile_dir(is_windows=True),
                                  Path(tmp) / "minas-root-oneshot" / "webui-profile")
-        if os.name != "nt":
-            with mock.patch.object(c06_03_assets.os, "name", "posix"), \
-                    mock.patch.dict(os.environ, {"MINAS_HOME": ""}, clear=False):
-                self.assertEqual(
-                    c06_03_assets.browser_profile_dir(),
-                    Path.home() / ".local" / "share" / "minas-root-oneshot" / "webui-profile",
-                )
+        with mock.patch.dict(os.environ, {"MINAS_HOME": ""}, clear=False):
+            self.assertEqual(
+                c06_03_assets.browser_profile_dir(is_windows=False),
+                Path.home() / ".local" / "share" / "minas-root-oneshot" / "webui-profile",
+            )
 
     def test_open_browser_falls_back_to_webbrowser(self):
         with mock.patch.object(c06_03_assets, "_find_chromium_app_browser", return_value=None), \

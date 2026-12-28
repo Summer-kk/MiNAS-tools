@@ -105,12 +105,12 @@ def _find_chromium_app_browser():
     return None
 
 
-def browser_profile_dir():
+def browser_profile_dir(is_windows=None):
     """独立轻量浏览器 profile 目录：不写入仓库，也不污染主浏览器。"""
     home = os.environ.get("MINAS_HOME")
     if home:
         base = Path(home)
-    elif os.name == "nt":
+    elif (os.name == "nt") if is_windows is None else bool(is_windows):
         local = os.environ.get("LOCALAPPDATA")
         base = (Path(local) if local else Path.home() / "AppData" / "Local") / "minas-root-oneshot"
     else:
