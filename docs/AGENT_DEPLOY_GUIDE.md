@@ -56,7 +56,7 @@ python -m minas_root --host <NAS_IP>
     python -m minas_root --ha-keep --host <NAS_IP>
     python -m minas_root --ha-remote --host <NAS_IP>
     ```
-- **安装其他 Docker 应用（如 Portainer / Dockge）并接入小米 App 入口**：先完整阅读 [DOCKER_APP_GUIDE.md](DOCKER_APP_GUIDE.md)，所有大体积数据挂载到 `/nas/pool0/...`，轻量保活脚本放在 `/data/<app>-keep/`。
+- **安装其他 Docker 应用（如 Portainer / Dockge）并接入小米 App 入口**：先完整阅读 [DOCKER_APP_GUIDE.md](DOCKER_APP_GUIDE.md)，所有大体积数据挂载到 `/nas/pool0/...`，6 份保活资产放在 `/data/<app>-keep/`，资产契约与源码模板见该指南第四节。
 
 ### 第 4 步：逐项验收与安全收尾
 1. 核验目标容器状态（`/data/docker/docker ps`）、页面可访问性与预期功能；

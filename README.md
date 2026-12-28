@@ -92,6 +92,12 @@ python -m minas_root --gui
 - [Home Assistant 完整安装指南](docs/HA_INSTALL_GUIDE.md)：环境核查、容器部署、米家集成、保活与远程访问全流程。
 - [Docker 应用与 App 入口接入指南](docs/DOCKER_APP_GUIDE.md)：Portainer / Dockge 等容器部署与小米 App 入口定时保活。
 
+下面是通过 `--ha-keep` 与 `--ha-remote` 接入后，在小米智能存储 App 内打开 Home Assistant 入口卡片的实际效果（含保活状态与远程访问按钮）：
+
+![Home Assistant 小米 App 入口与保活状态](docs/ha-entry.png)
+
+![Dockge 小米 App 入口与保活状态](docs/dockge-entry.png)
+
 ## 使用前提与安全边界
 
 - **本地回环隔离**：控制台仅监听 `127.0.0.1` 随机端口并用一次性内存 Token 校验所有接口；关闭窗口或点「安全退出」自动停服。
