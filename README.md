@@ -2,9 +2,9 @@
 
 # MiNAS-tools
 
-**面向自有小米智能存储（RP05）的零依赖小白友好一键维护工具箱**
+**面向自有小米智能存储（RP05）的 AI Agent 协助部署 & 零依赖一键维护工具箱**
 
-安全体检 · 临时 root 终端 · SSH 公钥清理 · Home Assistant 保活与远程访问 · HyperWeb 本地可视化控制台
+AI Agent 协助部署（主模式） · HyperWeb 本地可视化控制台 · 安全体检 · 临时 root 终端 · Home Assistant 保活与远程访问
 
 [![CI](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-v0.5.0-0D6EFF?style=flat-square)](pyproject.toml)
@@ -14,31 +14,51 @@
 
 </div>
 
-[30 秒上手](#30-秒上手) · [核心功能](#核心功能) · [实战指南与 AI 协助部署](#实战指南与-ai-协助部署) · [使用前提与安全边界](#使用前提与安全边界) · [安全护栏](#安全护栏) · [命令行与打包参考](#命令行与打包参考)
+[AI 协助部署（主模式）](#ai-协助部署主模式) · [可视化控制台（备选）](#方式二双击启动可视化控制台) · [核心功能](#核心功能) · [实战指南](#实战指南) · [使用前提与安全边界](#使用前提与安全边界) · [安全护栏](#安全护栏) · [命令行与打包参考](#命令行与打包参考)
 
-> **免责声明**：本工具仅限**自有设备**维护，风险自负。写设备前会弹出二次确认，主流程结束自动还原官方插件文件；请先阅读「[使用前提与安全边界](#使用前提与安全边界)」与 [SECURITY.md](SECURITY.md) 确认可接受后再运行。
+> **免责声明**：本工具仅限**自有设备**维护，风险自负。写设备前会弹出/要求二次确认，主流程结束自动还原官方插件文件；请先阅读「[使用前提与安全边界](#使用前提与安全边界)」与 [SECURITY.md](SECURITY.md) 确认可接受后再运行。
 
 ## 为什么做这个工具箱
 
-小米智能存储固件更新封掉了早期注入链。`MiNAS-tools` 复用官方桌面端自身的信任链（本地客户端证书 + WebDAV + 原厂解压接口 + 插件网页入口），把复杂的维护流程封装成**双击即开的本地可视化控制台**：
+小米智能存储固件更新封掉了早期注入链。`MiNAS-tools` 复用官方桌面端自身的信任链（本地客户端证书 + WebDAV + 原厂解压接口 + 插件网页入口），把复杂的底层维护封装成**AI 可安全调用的受控工具集 + 双击即开的本地控制台**：
 
-- **零安装、零依赖**：纯 Python 3.9–3.14 标准库实现，无需 `pip install`，Windows 下直接双击 `运行.cmd` 无黑框拉起最大化横屏控制台。
-- **小白友好三流程**：顶部状态条自动检测本地桌面端证书与设备状态；一次全局体检三页共享，左侧分段切换 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活与远程**，配「下一步推荐」直达主按钮与「使用说明」手册。
+- **AI Agent 协助部署（推荐主模式）**：内置 [docs/AGENT_DEPLOY_GUIDE.md](docs/AGENT_DEPLOY_GUIDE.md)、[docs/HA_INSTALL_GUIDE.md](docs/HA_INSTALL_GUIDE.md) 与 [docs/DOCKER_APP_GUIDE.md](docs/DOCKER_APP_GUIDE.md)，用你常用的 AI 助手打开仓库、粘贴一句话，AI 会严格按 5 条安全红线先只读体检、每步写设备前请你确认，全程带你装完并安全收尾。
+- **双击即用的可视化控制台（备选）**：纯 Python 3.9–3.14 标准库、零第三方依赖，Windows 下直接双击 `运行.cmd` 无黑框拉起最大化横屏控制台，支持全局体检与 **root / SSH / Home Assistant** 三套独立流程。
 - **安全可逆**：证书、令牌与 WebDAV 口令只在内存使用不落盘；6 档底层护栏 + 写前二次确认；提权流程用 `try/finally` 兜底，跑完自动还原官方目录并逐项校验指纹。
 
-## 界面预览
-
-![MiNAS-tools 本地可视化控制台（无真实设备数据演示态）](docs/preview.png)
-
-## 30 秒上手
+## AI 协助部署（主模式）
 
 ### 1. 使用前准备
 
 - 电脑已安装并登录过「小米智能存储」桌面端（本机存在 `minasCert` 证书目录），且与设备在同一局域网。
 - 电脑已安装 Python **3.9–3.14**（安装时勾选 `Add to PATH`）。
-- 如需执行「一键获取 root 权限」，设备上至少安装一个带网页入口的第三方插件（如迅雷、百度网盘）。
+- 如需获取 root 权限，设备上至少安装一个带网页入口的第三方插件（如迅雷、百度网盘）。
 
-### 2. 一键启动控制台
+### 2. 复制一句话给你的 AI 助手
+
+下载或克隆本仓库后，用 **Claude Code / Codex / Cursor / Antigravity** 等 AI 编程助手打开仓库根目录，直接发送下面任一句提示词：
+
+- **安装 Home Assistant + 保活 + 远程访问（最常用）**：
+
+```text
+请先完整阅读 docs/AGENT_DEPLOY_GUIDE.md 和 docs/HA_INSTALL_GUIDE.md，严格遵守 5 条安全红线：先执行 python -m minas_root --status 做只读体检，每一步写入设备前先用通俗语言说明并等我确认后再执行，帮我部署 Home Assistant、保活与远程访问，完成后提醒我清理公钥并重启设备关闭 2323 端口。
+```
+
+- **部署其他 Docker 应用（如 Portainer / Dockge）并接入小米 App 入口**：
+
+```text
+请先完整阅读 docs/AGENT_DEPLOY_GUIDE.md 和 docs/DOCKER_APP_GUIDE.md，严格遵守 5 条安全红线：先只读体检，每一步写入设备前等我确认，帮我部署指定的 Docker 容器并接入小米 App 入口与保活。
+```
+
+- **只做一次设备安全体检 / 清理公钥收尾**：
+
+```text
+请先阅读 docs/AGENT_DEPLOY_GUIDE.md，帮我运行 python -m minas_root --status 做只读安全体检并把结果翻译成人话；如发现公钥或 2323 残留，请说明后等我确认再清理。
+```
+
+## 方式二：双击启动可视化控制台
+
+不借助 AI 助手时，也可以直接手工点击可视化界面操作：
 
 - **Windows（推荐）**：下载或克隆本仓库后，直接双击根目录的 `运行.cmd`（无黑框打开本地控制台，关闭窗口自动退出本地服务）。
 - **命令行 / macOS / Linux**：
@@ -47,14 +67,9 @@
 python -m minas_root --gui
 ```
 
-### 3. 首次成功路径
+打开后确认顶部状态条显示**「桌面端证书就绪」**，点击右侧**「立即体检」**（纯只读），再按左侧 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活与远程** 三标签与「下一步推荐」主按钮完成操作即可。
 
-1. 打开控制台后，确认顶部状态条显示**「桌面端证书就绪」**。
-2. 点击右侧「体检结果摘要」里的**「立即体检」**（纯只读、不改设备），约 10 秒即可看到设备状态、暴露面与基线变化。
-3. 在左侧按需选择对应标签，顺着「下一步推荐」主按钮完成操作：
-   - **root 权限与终端**：试跑检查 → 一键获取 root 权限 → 打开 root 命令行窗口。
-   - **SSH 与安全收尾**：复制 SSH 连接命令 → 清理 SSH 公钥并恢复 `/root` → 在小米 App 重启设备关闭 2323。
-   - **Home Assistant 保活与远程**：设置端口（默认 `8123`）→ 部署 / 更新保活 → 需要时开启 / 更新远程访问（443 nginx 反代 + WebSocket）；不再需要时分别彻底卸载或关闭远程访问。
+![MiNAS-tools 本地可视化控制台（无真实设备数据演示态）](docs/preview.png)
 
 ## 核心功能
 
@@ -69,24 +84,13 @@ python -m minas_root --gui
 | **Home Assistant 远程访问** | 通过小米智能存储 App 的 443 nginx 反代与 WebSocket 透传同源访问 HA；让 HA 信任本机反代并给 App 卡片加远程按钮；支持一键关闭还原 | 是（需 2323） |
 | **故障恢复（折叠区）** | 提权中途断电/强退后的「中断后还原」（无需 root）与调试用「暂存验证」 | 是 |
 
-## 实战指南与 AI 协助部署
+## 实战指南
 
-仓库 `docs/` 内置了面向小米智能存储 RP05 的实测避坑与部署指南：
+仓库 `docs/` 内置了面向小米智能存储 RP05 的实测避坑与部署指南，既可供人工查阅，也作为 AI 助手协助部署的唯一操作依据：
 
+- [AI Agent 协助部署操作守则](docs/AGENT_DEPLOY_GUIDE.md)：5 条安全红线、受控命令调用顺序与异常回退指引。
 - [Home Assistant 完整安装指南](docs/HA_INSTALL_GUIDE.md)：环境核查、容器部署、米家集成、保活与远程访问全流程。
 - [Docker 应用与 App 入口接入指南](docs/DOCKER_APP_GUIDE.md)：Portainer / Dockge 等容器部署与小米 App 入口定时保活。
-- [AI Agent 协助部署操作守则](docs/AGENT_DEPLOY_GUIDE.md)：给外部 AI 编程助手（Claude Code / Codex / Cursor 等）阅读的安全红线与标准流程。
-
-<details>
-<summary>小白如何让 AI 助手帮你安全部署？（复制一句话即可）</summary>
-
-把下面这段提示词直接发给你正在使用的 AI 助手（先在仓库根目录打开它）：
-
-```text
-请先完整阅读 docs/AGENT_DEPLOY_GUIDE.md 和 docs/HA_INSTALL_GUIDE.md（如需装其他 Docker 应用请看 docs/DOCKER_APP_GUIDE.md）。严格遵守文档中的 5 条红线：先执行 python -m minas_root --status 做只读体检，每一步写入设备前先用通俗语言说明并等我确认后再执行，全部完成后提醒我清理公钥并重启设备关闭 2323 端口。
-```
-
-</details>
 
 ## 使用前提与安全边界
 
