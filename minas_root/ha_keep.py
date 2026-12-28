@@ -56,59 +56,51 @@ _INDEX_HTML = r'''<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Home Assistant</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body {
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #111; color: #eee;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+                 "PingFang SC", "Microsoft YaHei", sans-serif;
     display: flex; align-items: center; justify-content: center;
-    min-height: 100vh; padding: 24px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-                 "Microsoft YaHei", sans-serif;
-    background: radial-gradient(circle at 50% 0%, #1b2a4a 0%, #0b1220 55%, #070b14 100%);
-    color: #e8eefc;
   }
   .card {
-    width: min(400px, 100%); padding: 36px 32px 28px; text-align: center;
-    border-radius: 24px; border: 1px solid rgba(126, 165, 255, .18);
-    background: linear-gradient(160deg, rgba(28, 44, 78, .92), rgba(12, 19, 34, .96));
-    box-shadow: 0 24px 70px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .06);
+    background: #1c1c1e; border: 1px solid #2e2e32; border-radius: 14px;
+    padding: 30px 32px; text-align: center; max-width: 360px; width: 92%;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
   }
-  .icon {
-    width: 72px; height: 72px; margin-bottom: 18px; border-radius: 20px;
-    box-shadow: 0 10px 30px rgba(56, 132, 255, .35);
+  .logo { width: 56px; height: 56px; border-radius: 12px; margin-bottom: 14px; }
+  h3 { margin: 0 0 8px; font-size: 18px; font-weight: 600; color: #fff; }
+  .subtitle { margin: 0 0 20px; color: #9a9aa0; font-size: 13px; line-height: 1.5; }
+  a.open {
+    display: block; padding: 11px 18px; border-radius: 8px;
+    background: #03a9f4; color: #fff; text-decoration: none;
+    font-size: 14px; font-weight: 600;
   }
-  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: .2px; }
-  .subtitle { margin: 0 0 26px; font-size: 13px; color: #8fa3c8; }
-  .open {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 100%; padding: 13px 18px; border-radius: 12px;
-    font-size: 15px; font-weight: 600; color: #fff; text-decoration: none;
-    background: linear-gradient(135deg, #2f7df6, #5aa2ff);
-    box-shadow: 0 10px 26px rgba(47, 125, 246, .32);
-  }
-  .open:hover { filter: brightness(1.08); }
+  a.open:hover { background: #0288d1; }
   .status {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(126, 165, 255, .14);
-    font-size: 12px; color: #9db0d4; line-height: 1.7; flex-wrap: wrap;
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid #2c2c30;
+    font-size: 12px; color: #8e8e93; line-height: 1.65; text-align: left;
   }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-  .dot.green { background: #34d399; box-shadow: 0 0 10px rgba(52, 211, 153, .7); }
-  .dot.yellow { background: #fbbf24; box-shadow: 0 0 10px rgba(251, 191, 36, .65); }
-  .hint { margin-top: 14px; font-size: 11px; color: #6f83a8; }
+  .dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: #34c759; margin-right: 6px; vertical-align: middle;
+  }
+  .dot.green { background: #34c759; }
+  .dot.yellow, .dot.warn { background: #ff9f0a; }
 </style>
 </head>
 <body>
   <main class="card">
-    <img class="icon" src="/plugin/icon/homeassistant.icon" alt="Home Assistant">
-    <h1>Home Assistant</h1>
-    <p class="subtitle">智能家居控制中心</p>
+    <img class="logo" src="/plugin/icon/homeassistant.icon" alt="Home Assistant">
+    <h3>Home Assistant</h3>
+    <p class="subtitle">点击下方按钮在独立窗口中打开 Home Assistant</p>
     <a class="open" href="http://__HOST__:__HA_PORT__/" target="_blank" rel="noopener">打开 Home Assistant</a>
     <div id="ha-status">__STATUS_HTML__</div>
-    <p class="hint">保活守护会自动修复挂载与 App 入口</p>
   </main>
 </body>
 </html>
@@ -119,11 +111,21 @@ _CGI = r'''#!/usr/bin/env python3
 import html
 import json
 import os
+import re
 import sys
 
 KEEP_DIR = "/data/ha-keep"
 INDEX_PATH = os.path.join(KEEP_DIR, "index.html")
 STATUS_PATH = os.path.join(KEEP_DIR, "status.json")
+
+
+def _short_time(value):
+    """2026-12-29T00:59:20 -> 12-29 00:59；格式不符时原样返回。"""
+    text = str(value or "").strip()
+    match = re.match(r"^\d{4}-(\d{2}-\d{2})[T ](\d{2}:\d{2})", text)
+    if match:
+        return "%s %s" % (match.group(1), match.group(2))
+    return text
 
 
 def status_html():
@@ -135,25 +137,28 @@ def status_html():
     if not isinstance(data, dict):
         return ('<div class="status"><span class="dot yellow"></span>'
                 '保活守护尚未完成首次巡检</div>')
-    ok = bool(data.get("ok"))
-    color = "green" if ok else "yellow"
-    title = "保活守护正常" if ok else "保活守护发现待处理项"
-    pieces = []
-    if data.get("time"):
-        pieces.append("最近巡检 %s" % data["time"])
-    if data.get("mount"):
-        pieces.append("容器 /config 挂载 %s" % data["mount"])
-    if data.get("restarted"):
-        pieces.append("已自动重启 Home Assistant")
-    if data.get("list"):
-        pieces.append("App 清单 %s" % data["list"])
-    errors = data.get("errors") or []
-    if errors:
-        pieces.append("问题：%s" % "；".join(str(item) for item in errors[:3]))
-    detail = "；".join(pieces)
-    text = title + ("：" + detail if detail else "")
-    return '<div class="status"><span class="dot %s"></span>%s</div>' % (
-        color, html.escape(text))
+    when = _short_time(data.get("time"))
+    if data.get("ok"):
+        # repair_mount() 重启成功后仍保留 stale-bind/tmpfs 记录，所以 restarted 优先判为已修复
+        if data.get("restarted"):
+            head = "保活守护正常 · 已修复挂载"
+        elif data.get("mount") in ("stale-bind", "tmpfs"):
+            head = "保活守护正常 · 挂载异常"
+        else:
+            head = "保活守护正常 · 挂载正常"
+        line = '<span class="dot green"></span>%s' % html.escape(head)
+    else:
+        errors = data.get("errors") or []
+        if not isinstance(errors, list):
+            errors = [errors]
+        text = "保活守护发现待处理项"
+        detail = "；".join(str(item) for item in errors[:2])
+        if detail:
+            text += "：" + detail
+        line = '<span class="dot yellow"></span>%s' % html.escape(text)
+    if when:
+        line += "<br>最近巡检：%s" % html.escape(when)
+    return '<div class="status">%s</div>' % line
 
 
 def main():
@@ -179,6 +184,7 @@ _ENSURE = r'''#!/usr/bin/env python3
 普通巡检：挂载修复 -> 拉取图标 -> 补齐入口/软链接/图标 -> 补回 u<uid>.list ->
 原子写 status.json。`--uninstall` 只从 u<uid>.list 原子移除 homeassistant 键。
 """
+import contextlib
 import json
 import os
 import shutil
@@ -188,7 +194,13 @@ import tempfile
 import time
 import urllib.request
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 KEEP_DIR = "/data/ha-keep"
+LIST_LOCK_PATH = "/tmp/app-keep.lock"
 UID = "__UID__"
 HOST = "__HOST__"
 POOL = "__POOL__"
@@ -372,17 +384,69 @@ def ensure_entry():
 
 
 def list_entry():
+    now = int(time.time())
     return {
-        "name": "Home Assistant",
-        "version": "1.0.0",
-        "icon": "/plugin/icon/homeassistant.icon",
-        "frontend": {"url": "/index.html"},
-        "resource": RESOURCE,
-        "permission": ["admin"],
         "autograde": False,
+        "changetime": now,
+        "enable": True,
+        "frontend": {
+            "desc": "智能家居控制中心",
+            "dev_type": [1, 2, 3, 4],
+            "icon": "/homeassistant.icon",
+            "permission": ["admin"],
+            "sortid": 98,
+            "title": "Home Assistant",
+            "type": "url",
+            "url": [
+                {"dev_type": [1], "url": "/index.html"},
+                {"dev_type": [2, 3, 4], "url": "/index.html"},
+            ],
+            "widget": [],
+        },
+        "icon": "/icon/homeassistant.icon",
+        "info": {
+            "changelog": "",
+            "desc": "智能家居控制中心",
+            "developer": "local",
+            "ext": {"admin": True},
+            "forceupgrade": False,
+            "id": 98,
+            "name": "Home Assistant",
+            "plugin": "homeassistant",
+            "port": str(HA_PORT),
+            "publisher": "local",
+            "size": 10000,
+            "system": False,
+            "tags": ["tool"],
+            "timestamp": now,
+            "type": "standard",
+            "version": "1.0",
+        },
+        "install": True,
+        "online": True,
         "progress": "100",
-        "timestamp": int(time.time()),
+        "resource": {
+            "mpk": RESOURCE,
+            "icon": "",
+            "preview": [],
+        },
+        "status": "running",
+        "timestamp": now,
+        "upgrade": False,
     }
+
+
+def _list_entry_valid(entry):
+    if not isinstance(entry, dict):
+        return False
+    if (entry.get("enable") is not True or entry.get("install") is not True
+            or entry.get("status") != "running" or entry.get("progress") != "100"):
+        return False
+    frontend = entry.get("frontend")
+    info = entry.get("info")
+    return (isinstance(frontend, dict) and bool(frontend.get("url"))
+            and bool(frontend.get("icon"))
+            and isinstance(info, dict) and info.get("plugin") == "homeassistant")
 
 
 def _load_list():
@@ -395,24 +459,43 @@ def _load_list():
     return data
 
 
+@contextlib.contextmanager
+def _list_lock():
+    if fcntl is None:
+        yield
+        return
+    handle = open(LIST_LOCK_PATH, "a+")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
 def ensure_list():
-    data = _load_list()
-    if "homeassistant" in data:
-        return "present"
-    data["homeassistant"] = list_entry()
-    _atomic_write_json(LIST_PATH, data)
-    return "added"
+    with _list_lock():
+        data = _load_list()
+        existed = "homeassistant" in data
+        if existed and _list_entry_valid(data["homeassistant"]):
+            return "present"
+        data["homeassistant"] = list_entry()
+        _atomic_write_json(LIST_PATH, data)
+        return "repaired" if existed else "added"
 
 
 def uninstall():
-    if not os.path.isfile(LIST_PATH):
-        return "absent"
-    data = _load_list()
-    if "homeassistant" not in data:
-        return "absent"
-    data.pop("homeassistant")
-    _atomic_write_json(LIST_PATH, data)
-    return "removed"
+    with _list_lock():
+        if not os.path.isfile(LIST_PATH):
+            return "absent"
+        data = _load_list()
+        if "homeassistant" not in data:
+            return "absent"
+        data.pop("homeassistant")
+        _atomic_write_json(LIST_PATH, data)
+        return "removed"
 
 
 def patrol():
@@ -490,7 +573,7 @@ AccuracySec=30s
 Unit=ha-keep.service
 
 [Install]
-WantedBy=timers.target
+WantedBy=multi-user.target timers.target
 '''
 
 
@@ -560,9 +643,9 @@ def install_commands(uid, host, pool="pool0", ha_port=DEFAULT_HA_PORT):
     commands += [
         "rm -f /tmp/hakeep.b64",
         "systemctl daemon-reload",
-        "systemctl enable --now %s" % TIMER_NAME,
-        "systemctl enable %s" % SERVICE_NAME,
-        "systemctl start %s" % SERVICE_NAME,
+        "systemctl reenable %s" % SERVICE_NAME,
+        "systemctl reenable --now %s" % TIMER_NAME,
+        "systemctl start --no-block %s" % SERVICE_NAME,
     ]
     return commands
 
@@ -601,6 +684,8 @@ def verify_commands(uid=None):
         "echo __HA_FAILED__=$(systemctl is-failed %s 2>/dev/null)" % SERVICE_NAME,
         "echo __HA_UNITS__=$(ls %s/%s %s/%s 2>/dev/null | wc -l)"
         % (units, SERVICE_NAME, units, TIMER_NAME),
+        "echo __HA_BOOT_TIMER__=$([ -L %s/multi-user.target.wants/%s ] "
+        "&& echo 1 || echo 0)" % (units, TIMER_NAME),
         "echo __HA_KEEP__=$(ls %s/index.html %s/homeassistant.cgi %s/ensure.py "
         "%s/%s %s/%s 2>/dev/null | wc -l)"
         % (keep, keep, keep, keep, SERVICE_NAME, keep, TIMER_NAME),
@@ -612,13 +697,15 @@ def verify_commands(uid=None):
         "echo __HA_STATUS__=$([ -s %s/status.json ] && echo 1 || echo 0)" % keep,
         "echo __HA_STATUS_OK__=$(cat %s/status.json 2>/dev/null "
         "| grep -c '\"ok\": true')" % keep,
+        "echo __HA_CARD_CENTER__=$(grep -c 'overflow: hidden' %s/index.html "
+        "2>/dev/null)" % keep,
         "echo __HA_LIST__=$(cat %s 2>/dev/null | grep -c '\"homeassistant\"')" % list_path,
     ]
 
 
 def parse_status(output):
     """从带标记的输出里取 {TIMER, SERVICE, FAILED, UNITS, KEEP, UI, LINK, ICON,
-    LIST, STATUS, STATUS_OK}；同一标记取最后一次（tty 回显命令在前）。"""
+    BOOT_TIMER, CARD_CENTER, LIST, STATUS, STATUS_OK}；同一标记取最后一次（tty 回显命令在前）。"""
     fields = {}
     for name, value in _STATUS_RE.findall(output or ""):
         fields[name[3:]] = value.strip()
@@ -626,32 +713,38 @@ def parse_status(output):
 
 
 def install_ok(fields):
-    """部署/更新是否到位：定时器启用、单元/资产/入口/图标/清单/状态齐全且健康。"""
+    """部署/更新是否到位：定时器启用、开机 wants 软链、卡片居中样式、单元/资产/入口/图标/清单/状态齐全且健康。"""
     if not isinstance(fields, dict):
         return False
+    list_count = fields.get("LIST", "")
+    card_center = fields.get("CARD_CENTER", "")
     return (fields.get("TIMER") == "active"
             and fields.get("SERVICE") != "failed"
             and fields.get("FAILED") != "failed"
             and fields.get("UNITS") == "2"
+            and fields.get("BOOT_TIMER") == "1"
             and fields.get("KEEP") == "5"
             and fields.get("UI") == "2"
             and fields.get("LINK") == "1"
             and fields.get("ICON") == "1"
-            and fields.get("LIST") == "1"
+            and card_center.isdigit() and int(card_center) >= 1
+            and list_count.isdigit() and int(list_count) >= 1
             and fields.get("STATUS") == "1"
             and fields.get("STATUS_OK") == "1")
 
 
 def uninstall_ok(fields):
-    """彻底卸载是否到位：定时器停止、单元/资产/入口/图标/状态/清单条目全部消失。"""
+    """彻底卸载是否到位：定时器停止与开机软链移除、单元/资产/入口/图标/卡片/状态/清单条目全部消失。"""
     if not isinstance(fields, dict):
         return False
     return (fields.get("TIMER") in ("inactive", "unknown", "")
             and fields.get("FAILED") != "failed"
             and fields.get("UNITS") == "0"
+            and fields.get("BOOT_TIMER") == "0"
             and fields.get("KEEP") == "0"
             and fields.get("UI") == "0"
             and fields.get("LINK") == "0"
             and fields.get("ICON") == "0"
+            and fields.get("CARD_CENTER") in ("0", "")
             and fields.get("STATUS") == "0"
             and fields.get("LIST") == "0")

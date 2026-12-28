@@ -603,7 +603,7 @@ def run_ha_keep(args, ui, found, uninstall):
 
     ui.step("结果")
     for key in ("TIMER", "SERVICE", "FAILED", "UNITS", "KEEP", "UI", "LINK", "ICON",
-                "LIST", "STATUS", "STATUS_OK"):
+                "BOOT_TIMER", "CARD_CENTER", "LIST", "STATUS", "STATUS_OK"):
         if key in fields:
             ui.info("  %s=%s" % (key, fields[key]))
     if ok:

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 import minas_root.cli as app
 from minas_root.transport import guard
 from minas_root import ha_keep as keep
+from minas_root import ha_remote as remote
 
 UID = "100001"
 HOST = "192.168.1.100"
@@ -29,11 +30,13 @@ FOUND = {"cert_dir": "minasCert", "cert_count": 1, "host": HOST,
 INSTALL_FIELDS = {
     "TIMER": "active", "SERVICE": "inactive", "FAILED": "inactive",
     "UNITS": "2", "KEEP": "5", "UI": "2", "LINK": "1", "ICON": "1",
+    "BOOT_TIMER": "1", "CARD_CENTER": "1",
     "LIST": "1", "STATUS": "1", "STATUS_OK": "1",
 }
 UNINSTALL_FIELDS = {
     "TIMER": "inactive", "SERVICE": "inactive", "FAILED": "inactive",
     "UNITS": "0", "KEEP": "0", "UI": "0", "LINK": "0", "ICON": "0",
+    "BOOT_TIMER": "0", "CARD_CENTER": "0",
     "LIST": "0", "STATUS": "0",
 }
 
@@ -129,6 +132,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn('target="_blank"', page)
         self.assertIn('rel="noopener"', page)
         self.assertIn("打开 Home Assistant", page)
+        self.assertIn("overflow: hidden", page)
+        self.assertIn("#1c1c1e", page)
         self.assertIn("__STATUS_HTML__", page)
         self.assertNotIn("__HOST__", page)
         self.assertNotIn("__HA_PORT__", page)
@@ -169,7 +174,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("OnBootSec=45s", timer)
         self.assertIn("OnUnitActiveSec=5min", timer)
         self.assertIn("Unit=ha-keep.service", timer)
-        self.assertIn("WantedBy=timers.target", timer)
+        self.assertIn("WantedBy=multi-user.target timers.target", timer)
 
     def test_cgi_renders_green_yellow_and_missing_status(self):
         namespace = load_module(self.assets["homeassistant.cgi"], "homeassistant.cgi")
@@ -188,12 +193,103 @@ class RenderTests(unittest.TestCase):
             self.assertIn("Content-Type: text/html; charset=utf-8", text)
             self.assertNotIn("__STATUS_HTML__", text)
             self.assertIn("dot green", text)
+            self.assertIn("保活守护正常 · 挂载正常", text)
+            self.assertIn("<br>最近巡检：12-24 23:00", text)
+            self.assertNotIn("容器 /config 挂载", text)
+            self.assertNotIn("App 清单", text)
 
             status.write_text(json.dumps({"ok": False, "errors": ["icon fetch: boom"]}),
                               encoding="utf-8")
             self.assertIn("dot yellow", namespace["status_html"]())
             status.unlink()
             self.assertIn("dot yellow", namespace["status_html"]())
+
+    def test_cgi_status_is_two_compact_lines(self):
+        namespace = load_module(self.assets["homeassistant.cgi"], "homeassistant.cgi")
+        with Isolation() as tmp:
+            status = tmp / "status.json"
+            namespace["STATUS_PATH"] = str(status)
+
+            status.write_text(json.dumps({
+                "ok": True, "time": "2026-12-29T00:59:20", "mount": "bind",
+                "restarted": False, "list": "present"}), encoding="utf-8")
+            ok_html = namespace["status_html"]()
+            self.assertIn('<span class="dot green"></span>保活守护正常 · 挂载正常', ok_html)
+            self.assertIn("<br>最近巡检：12-29 00:59", ok_html)
+            self.assertNotIn("容器 /config 挂载", ok_html)
+            self.assertNotIn("App 清单", ok_html)
+
+            status.write_text(json.dumps({
+                "ok": True, "time": "2026-12-29T00:59:20", "mount": "stale-bind",
+                "restarted": True}), encoding="utf-8")
+            self.assertIn("保活守护正常 · 已修复挂载", namespace["status_html"]())
+
+            status.write_text(json.dumps({
+                "ok": True, "time": "2026-12-29T00:59:20", "mount": "tmpfs",
+                "restarted": False}), encoding="utf-8")
+            self.assertIn("保活守护正常 · 挂载异常", namespace["status_html"]())
+
+            status.write_text(json.dumps({
+                "ok": False, "time": "2026-12-29T00:59:20",
+                "errors": ["icon fetch: boom", "link: denied", "third: hidden"]}),
+                encoding="utf-8")
+            bad_html = namespace["status_html"]()
+            self.assertIn('<span class="dot yellow"></span>', bad_html)
+            self.assertIn("icon fetch: boom", bad_html)
+            self.assertIn("link: denied", bad_html)
+            self.assertNotIn("third: hidden", bad_html)
+            self.assertIn("<br>最近巡检：12-29 00:59", bad_html)
+
+            # 时间格式不符时原样回退，不丢信息
+            status.write_text(json.dumps({
+                "ok": True, "time": "昨天 12:00", "mount": "bind"}), encoding="utf-8")
+            self.assertIn("最近巡检：昨天 12:00", namespace["status_html"]())
+
+
+class CrossModuleCardTests(unittest.TestCase):
+    """s08 渲染的卡片交给 s09 远程按钮注入/移除逻辑，必须可精确往返。"""
+
+    def setUp(self):
+        self.card = keep.render_assets(UID, HOST, POOL, PORT)["index.html"]
+        self.ns = load_module(remote.render_assets(UID, POOL, PORT)["apply.py"], "apply.py")
+
+    def test_remote_button_roundtrip_on_rendered_card(self):
+        injected = self.ns["_insert_button"](self.card)
+        for needle in ("打开 Home Assistant", "远程访问 Home Assistant",
+                       "overflow: hidden", "#1c1c1e", 'href="/"'):
+            self.assertIn(needle, injected)
+        self.assertNotIn("HA_REMOTE_BTN", self.card)
+        self.assertEqual(self.ns["_strip_button"](injected), self.card)
+        # 重复注入幂等：先移除再注入与首次结果一致
+        self.assertEqual(self.ns["_insert_button"](self.ns["_strip_button"](injected)), injected)
+
+    def test_remote_card_enable_disable_roundtrip(self):
+        with Isolation() as tmp:
+            keep_dir = tmp / "ha-keep"
+            keep_dir.mkdir()
+            card_path = keep_dir / "index.html"
+            card_path.write_text(self.card, encoding="utf-8")
+            ui_dir = tmp / "ui"
+            ui_dir.mkdir()
+            ns = load_module(remote.render_assets(UID, POOL, PORT)["apply.py"], "apply.py")
+            ns.update({
+                "KEEP_DIR": str(keep_dir),
+                "CARD_PATH": str(card_path),
+                "CARD_BACKUP": str(card_path) + ".bak-ha-remote",
+                "UI_DIR": str(ui_dir),
+                "UI_CARD": str(ui_dir / "index.html"),
+            })
+            self.assertEqual(ns["_enable_card"](), "added")
+            text = card_path.read_text(encoding="utf-8")
+            for needle in ("打开 Home Assistant", "远程访问 Home Assistant",
+                           "overflow: hidden", "#1c1c1e"):
+                self.assertIn(needle, text)
+            self.assertEqual((ui_dir / "index.html").read_text(encoding="utf-8"), text)
+            self.assertEqual(ns["_enable_card"](), "present")
+            self.assertEqual(card_path.read_text(encoding="utf-8"), text)
+            self.assertEqual(ns["_disable_card"](), "removed")
+            self.assertEqual(card_path.read_text(encoding="utf-8"), self.card)
+            self.assertEqual((ui_dir / "index.html").read_text(encoding="utf-8"), self.card)
 
 
 class EnsureScriptTests(unittest.TestCase):
@@ -225,11 +321,33 @@ class EnsureScriptTests(unittest.TestCase):
             self.assertEqual(sorted(data), ["baidupan", "homeassistant"])
             entry = data["homeassistant"]
             self.assertIs(entry["autograde"], False)
+            self.assertIs(entry["enable"], True)
+            self.assertIs(entry["install"], True)
+            self.assertEqual(entry["status"], "running")
             self.assertEqual(entry["progress"], "100")
-            self.assertEqual(entry["permission"], ["admin"])
-            self.assertTrue(entry["resource"])
-            self.assertEqual(entry["frontend"]["url"], "/index.html")
+            self.assertEqual(entry["frontend"]["permission"], ["admin"])
+            self.assertEqual(entry["frontend"]["icon"], "/homeassistant.icon")
+            self.assertTrue(entry["frontend"]["url"])
+            self.assertEqual(entry["info"]["plugin"], "homeassistant")
+            self.assertTrue(entry["resource"]["mpk"])
             self.assertIsInstance(entry["timestamp"], int)
+            self.assertEqual(self.ns["ensure_list"](), "present")
+
+            # 模拟小米插件对账将条目降级为 free/disabled 且清空 frontend
+            data["homeassistant"] = {
+                "enable": False,
+                "install": False,
+                "status": "free",
+                "progress": "0",
+                "info": {"plugin": "homeassistant"},
+            }
+            listing.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(self.ns["ensure_list"](), "repaired")
+            repaired = json.loads(listing.read_text(encoding="utf-8"))["homeassistant"]
+            self.assertIs(repaired["enable"], True)
+            self.assertIs(repaired["install"], True)
+            self.assertEqual(repaired["status"], "running")
+            self.assertTrue(repaired["frontend"]["url"])
             self.assertEqual(self.ns["ensure_list"](), "present")
 
             self.assertEqual(self.ns["uninstall"](), "removed")
@@ -494,9 +612,9 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.commands[-5:], [
             "rm -f /tmp/hakeep.b64",
             "systemctl daemon-reload",
-            "systemctl enable --now ha-keep.timer",
-            "systemctl enable ha-keep.service",
-            "systemctl start ha-keep.service",
+            "systemctl reenable ha-keep.service",
+            "systemctl reenable --now ha-keep.timer",
+            "systemctl start --no-block ha-keep.service",
         ])
         self.assertIn("chmod 755 /data/ha-keep/homeassistant.cgi", joined)
 
@@ -526,8 +644,14 @@ class CommandTests(unittest.TestCase):
         joined = "\n".join(lines)
         for marker in ("__HA_TIMER__", "__HA_SERVICE__", "__HA_FAILED__", "__HA_UNITS__",
                        "__HA_KEEP__", "__HA_UI__", "__HA_LINK__", "__HA_ICON__",
+                       "__HA_BOOT_TIMER__", "__HA_CARD_CENTER__",
                        "__HA_STATUS__", "__HA_STATUS_OK__", "__HA_LIST__"):
             self.assertIn(marker, joined)
+        self.assertIn("__HA_BOOT_TIMER__=$([ -L "
+                      "/etc/systemd/system/multi-user.target.wants/ha-keep.timer ] "
+                      "&& echo 1 || echo 0)", joined)
+        self.assertIn("__HA_CARD_CENTER__=$(grep -c 'overflow: hidden' "
+                      "/data/ha-keep/index.html 2>/dev/null)", joined)
         self.assertIn("/home/u%s/plugin/homeassistant/src/ui/index.html" % UID, joined)
         generic = "\n".join(keep.verify_commands())
         self.assertIn("/home/u*/plugin/homeassistant/src/ui/index.html", generic)
@@ -564,20 +688,30 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(keep.install_ok(dict(INSTALL_FIELDS)))
         for key, value in (("TIMER", "inactive"), ("FAILED", "failed"),
                            ("UNITS", "1"), ("KEEP", "4"), ("UI", "1"), ("LINK", "0"),
-                           ("ICON", "0"), ("LIST", "0"), ("STATUS", "0"),
-                           ("STATUS_OK", "0")):
+                           ("ICON", "0"), ("BOOT_TIMER", "0"), ("CARD_CENTER", "0"),
+                           ("LIST", "0"), ("STATUS", "0"), ("STATUS_OK", "0")):
             bad = dict(INSTALL_FIELDS)
             bad[key] = value
             with self.subTest(install_key=key):
                 self.assertFalse(keep.install_ok(bad))
+        no_boot_timer = dict(INSTALL_FIELDS)
+        no_boot_timer.pop("BOOT_TIMER")
+        no_card = dict(INSTALL_FIELDS)
+        no_card.pop("CARD_CENTER")
+        self.assertFalse(keep.install_ok(no_boot_timer))
+        self.assertFalse(keep.install_ok(no_card))
         self.assertTrue(keep.uninstall_ok(dict(UNINSTALL_FIELDS)))
         for key, value in (("TIMER", "active"), ("FAILED", "failed"), ("UNITS", "1"),
                            ("KEEP", "1"), ("UI", "1"), ("LINK", "1"), ("ICON", "1"),
+                           ("BOOT_TIMER", "1"), ("CARD_CENTER", "1"),
                            ("LIST", "1"), ("STATUS", "1")):
             bad = dict(UNINSTALL_FIELDS)
             bad[key] = value
             with self.subTest(uninstall_key=key):
                 self.assertFalse(keep.uninstall_ok(bad))
+        empty_card = dict(UNINSTALL_FIELDS)
+        empty_card["CARD_CENTER"] = ""          # index.html 已删时 grep -c 无输出
+        self.assertTrue(keep.uninstall_ok(empty_card))
 
 
 class HaKeepGuardTests(unittest.TestCase):
@@ -605,6 +739,8 @@ class HaKeepGuardTests(unittest.TestCase):
         allowed = [
             "systemctl daemon-reload",
             "systemctl enable --now ha-keep.timer",
+            "systemctl reenable ha-keep.service",
+            "systemctl reenable --now ha-keep.timer",
             "systemctl disable --now ha-keep.timer ha-keep.service",
             "systemctl is-active ha-keep.timer",
             "/usr/bin/python3 /data/ha-keep/ensure.py",
@@ -634,6 +770,7 @@ class HaKeepGuardTests(unittest.TestCase):
             "systemctl restart sshd",
             "systemctl daemon-reload extra",
             "systemctl enable --now docker.service",
+            "systemctl reenable docker.service",
             "echo x > /nas/pool0/data/x",
             "echo x > /etc/passwd",
             "cp /tmp/hakeep.b64 /etc/passwd",

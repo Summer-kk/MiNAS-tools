@@ -1,9 +1,11 @@
 """test_s07_status — 体检判定、基线与脱敏的离线单测（不联网）。"""
 import json
+import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 from minas_root.shell import raw as c04_01_raw
@@ -190,6 +192,122 @@ class MarkerTests(unittest.TestCase):
 
     def test_missing_keys_are_absent(self):
         self.assertEqual(c04_01_raw.markers("nothing here"), {})
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class TimedSocket:
+    """按 mock 时钟模拟 recv 超时的替身：每次 recv 推进到上次 settimeout 的时长。"""
+
+    def __init__(self, clock, initial=b"root@nas:~# "):
+        self.clock = clock
+        self.initial = initial
+        self.timeouts = []
+        self.sent = []
+        self.recv_calls = 0
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def recv(self, size):
+        self.recv_calls += 1
+        if self.initial:
+            data, self.initial = self.initial, b""
+            return data
+        self.clock.now += self.timeouts[-1]
+        raise socket.timeout("idle")
+
+    def close(self):
+        pass
+
+
+class BareSocket:
+    """没有 settimeout 的旧式替身，run() 必须仍能工作。"""
+
+    def __init__(self):
+        self.sent = []
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def recv(self, size):
+        return b""
+
+    def close(self):
+        pass
+
+
+class RawRunTimeoutTests(unittest.TestCase):
+    """c04_01_raw.run 每次 recv 前按剩余时间收紧超时，短 wait 不再白等 0.8 秒。"""
+
+    def _run(self, sock, **kwargs):
+        # 必须和 socket 共用同一个假时钟，否则 recv 推进的时间看不到，循环不会结束
+        clock = getattr(sock, "clock", None) or FakeClock()
+        connect = mock.Mock(return_value=sock)
+        with mock.patch.object(c04_01_raw.socket, "create_connection", connect), \
+                mock.patch.object(c04_01_raw.time, "time", clock.time), \
+                mock.patch.object(c04_01_raw.time, "sleep", clock.sleep):
+            out = c04_01_raw.run("h", 2323, ["echo hi"], **kwargs)
+        return out, clock
+
+    def test_short_wait_uses_remaining_time_not_fixed_0_8(self):
+        clock = FakeClock()
+        sock = TimedSocket(clock)
+        out, clock = self._run(sock, wait=0.15)
+        self.assertEqual(out.strip(), "root@nas:~#")
+        self.assertEqual(sock.timeouts[0], 0.8)
+        self.assertEqual(len(sock.timeouts), 2)
+        self.assertAlmostEqual(sock.timeouts[1], 0.15, places=6)
+        # 从发送到退出只等了 wait 那么多，而不是 0.8 秒
+        elapsed = clock.now - 1000.4
+        self.assertAlmostEqual(elapsed, 0.15, places=6)
+
+    def test_wait_longer_than_cap_is_clamped_to_0_8(self):
+        clock = FakeClock()
+        sock = TimedSocket(clock)
+        self._run(sock, wait=2.0)
+        self.assertTrue(all(value <= 0.8 + 1e-9 for value in sock.timeouts))
+        self.assertEqual(sock.timeouts[1], 0.8)
+        self.assertGreater(sock.recv_calls, 2)
+
+    def test_tiny_wait_uses_minimum_0_05(self):
+        clock = FakeClock()
+        sock = TimedSocket(clock)
+        self._run(sock, wait=0.01)
+        self.assertEqual(len(sock.timeouts), 2)
+        self.assertAlmostEqual(sock.timeouts[1], 0.05, places=6)
+
+    def test_zero_wait_breaks_before_recv(self):
+        clock = FakeClock()
+        sock = TimedSocket(clock)
+        self._run(sock, wait=0.0)
+        self.assertEqual(sock.timeouts, [0.8])
+        self.assertEqual(sock.recv_calls, 1)      # 只有最初探测提示符那一次
+
+    def test_hold_loop_also_uses_dynamic_timeout(self):
+        clock = FakeClock()
+        sock = TimedSocket(clock)
+        self._run(sock, wait=0.0, hold=0.25)
+        self.assertEqual(len(sock.timeouts), 2)
+        self.assertAlmostEqual(sock.timeouts[1], 0.25, places=6)
+
+    def test_socket_without_settimeout_still_works(self):
+        sock = BareSocket()
+        out, _clock = self._run(sock, wait=0.2)
+        self.assertEqual(out, "")
+        self.assertEqual(sock.sent, [b"echo hi\n"])
 
 
 class RootCommandGuardTests(unittest.TestCase):

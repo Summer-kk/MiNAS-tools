@@ -17,6 +17,40 @@ _MARK = re.compile(r"__(UNAME|UPTIME|DISK|MEM|FAILED|FAILEDNAMES|PORTS|ROOTHOME|
                    r"|AK_DROPBEAR|AK_HOME|SOCAT|DOCKER)__=([^\r\n]*)")
 
 
+def _set_timeout(sock, value):
+    """给 socket 设超时；替身或 mock 没有 settimeout 时直接跳过，保持兼容。"""
+    setter = getattr(sock, "settimeout", None)
+    if callable(setter):
+        try:
+            setter(value)
+        except OSError:
+            pass
+
+
+def _drain(sock, out, duration):
+    """在 duration 秒内持续收包并返回累计输出。
+
+    每次 recv 前把超时收紧到剩余时间，避免 wait=0.15 之类短等待仍按 0.8 秒硬等；
+    remaining <= 0 立即退出，不额外阻塞。
+    """
+    end = time.time() + duration
+    while True:
+        remaining = end - time.time()
+        if remaining <= 0:
+            break
+        _set_timeout(sock, min(0.8, max(0.05, remaining)))
+        try:
+            data = sock.recv(65536)
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    return out
+
+
 def run(host, port, lines, wait=1.2, timeout=8, hold=0.0):
     """逐条执行并返回全部输出（含 tty 回显与提示符）。连不上抛 OSError。
 
@@ -25,7 +59,7 @@ def run(host, port, lines, wait=1.2, timeout=8, hold=0.0):
     """
     c02_05_guard.check_shell(lines)
     sock = socket.create_connection((host, port), timeout=timeout)
-    sock.settimeout(0.8)
+    _set_timeout(sock, 0.8)
     out = b""
     time.sleep(0.4)
     try:
@@ -35,29 +69,9 @@ def run(host, port, lines, wait=1.2, timeout=8, hold=0.0):
     try:
         for line in lines:
             sock.sendall((line + "\n").encode())
-            end = time.time() + wait
-            while time.time() < end:
-                try:
-                    data = sock.recv(65536)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                if not data:
-                    break
-                out += data
+            out = _drain(sock, out, wait)
         if hold:
-            end = time.time() + hold
-            while time.time() < end:
-                try:
-                    data = sock.recv(65536)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                if not data:
-                    break
-                out += data
+            out = _drain(sock, out, hold)
     finally:
         sock.close()
     return out.decode("utf-8", "replace")

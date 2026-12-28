@@ -153,11 +153,14 @@ mkdir -p /data/dockge /nas/pool0/dockge/stacks
 
 ## 五、步骤 4：接入统一 `app-keep`（小米 App 入口 + 保活）
 
-所有自装 Web 应用（`dockge`、`sunpanel`、`uptimekuma` 等，不含独立维护挂载修复的 `ha-keep`）已合并由单一服务 **`/data/app-keep/`** 统一保活，具备：
+所有自装 Web 应用（`dockge`、`sunpanel`、`uptimekuma` 等；`ha-keep` 仍独立负责 Home Assistant 的 `/config` 挂载修复与 App 入口保活）已合并由单一服务 **`/data/app-keep/`** 统一保活，具备：
 - **单一 `app-keep.timer`** + `fcntl.flock` 文件锁，杜绝多定时器并发写覆盖 `u<UID>.list`；
 - **`id` 与 `container` 解耦**（支持上游带连字符的容器名）；
-- **统一居中卡片模板 `template.html`**（已修复小米 Electron 窗口偏移问题：`html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }` + `display: flex; align-items: center; justify-content: center;`）；
-- **内容差异写盘 & 完整字段校验**（自动补齐 `enable`/`install`/`status`/`info`/`frontend`/`resource` 全量字段）。
+- **统一视觉与精简状态栏（与 Home Assistant 保持一致）**：`template.html` 采用极简暗黑居中样式（`#111` 背景、`#1c1c1e` 圆角卡片、`56×56` 图标、`#03a9f4` 按钮、`html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }`）；`render_cgi.py` 输出单行精简状态（正常：`● 保活正常 · 容器运行中 · MM-DD HH:MM`；异常：`● 保活异常 · <原因> · MM-DD HH:MM`）；
+- **内容差异写盘 & 完整字段校验**（自动补齐 `enable`/`install`/`status`/`info`/`frontend`/`resource` 全量字段）；
+- **重启错挂自愈（`stale-bind`）**：巡检时扫描每个托管容器的 `/nas/pool0` bind mount，比对宿主与容器内同一文件的 `dev:ino`，不一致即判定错挂并重启该容器（与 `ha-keep` 同一思路，覆盖设备重启后 `/nas` 尚未挂载、容器误挂空目录的情况）。
+
+> **开机自启与挂载顺序要点**：`app-keep.timer` 的 `[Install]` 必须写 `WantedBy=multi-user.target timers.target`；`app-keep.service` 的 `After=` 与 `[Install] WantedBy=multi-user.target` 都绑定 `nas-pool0.mount`，确保设备重启时 FUSE 挂载就绪后再巡检。改动单元文件后执行 `systemctl daemon-reload && systemctl reenable --now app-keep.timer` 重新生成 wants 软链。小米固件重启后不会自动拉起只挂在 `timers.target.wants/` 下的自定义 timer（实测重启后呈 `inactive (dead)`），必须同时挂到 `multi-user.target.wants/` 才能随开机启动。
 
 ### 为新应用添加 App 入口只需 3 步
 
@@ -188,10 +191,10 @@ mkdir -p /data/dockge /nas/pool0/dockge/stacks
    # 2. 状态 JSON（ok=true，目标应用 container="running"、errors=[]）
    cat /data/app-keep/status.json
 
-   # 3. 软链、PNG 图标与 CGI 输出（含 overflow: hidden 与绿点「保活守护正常」）
+   # 3. 软链、PNG 图标与 CGI 输出（含 overflow: hidden、HA 同款暗黑背景与绿点「保活正常」）
    ls -la /data/plugin/www/u<UID>/<APP_ID> /data/plugin/www/icon/<APP_ID>.icon
    file /data/plugin/www/icon/<APP_ID>.icon
-   /home/u<UID>/plugin/<APP_ID>/src/ui/<APP_ID>.cgi | grep -E "Content-Type|overflow: hidden|保活守护"
+   /home/u<UID>/plugin/<APP_ID>/src/ui/<APP_ID>.cgi | grep -E "Content-Type|overflow: hidden|background:#111|保活正常"
 
    # 4. 清单关键字段核验（预期：True True running）
    /usr/bin/python3 -c "import json; p=json.load(open('/data/plugin/u<UID>.list'))['<APP_ID>']; print(p['enable'], p['install'], p['status'], p['info']['name'], p['frontend']['sortid'])"

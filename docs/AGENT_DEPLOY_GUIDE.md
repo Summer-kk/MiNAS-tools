@@ -6,6 +6,14 @@
 
 ---
 
+## 执行前 / 收尾 3 步必检清单
+
+1. **执行前**：确认设备为本人自有、桌面端已登录且与 NAS 同局域网；先跑 `python -m minas_root --status` 只读体检；任何写设备动作先向用户说明「改什么 / 不改什么 / 怎么回退」并取得确认（仅脚本化调用才用 `--yes`）。
+2. **执行中**：只走本工具内置子命令，不手写高风险覆盖脚本；Docker 命令一律 `/data/docker/docker` 全路径；重跑 `--ha-keep` 会覆写卡片 `index.html`，已开启远程访问的设备必须紧跟补跑 `python -m minas_root --ha-remote --host <NAS_IP>`。
+3. **收尾**：核验容器、页面与 App 入口；执行 `python -m minas_root --clean --host <NAS_IP>` 清理公钥；提醒用户在「小米智能存储」App 中重启一次设备以关闭 2323 端口。
+
+---
+
 ## 一、必须遵守的 5 条硬红线
 
 1. **仅限自有设备，写前必须由人类二次确认**：任何会写入设备文件系统、创建/重启容器、修改配置或开启 2323 端口的命令，执行前必须用直白语言向用户说明「将会改什么、不会改什么、怎么回退」，获得明确确认后再执行。
@@ -57,6 +65,7 @@ python -m minas_root --host <NAS_IP>
     python -m minas_root --ha-keep --host <NAS_IP>
     python -m minas_root --ha-remote --host <NAS_IP>
     ```
+  - **注意**：重跑 `--ha-keep` 会覆写卡片 `/data/ha-keep/index.html`（连同远程按钮标记），已开启远程访问的设备必须在部署保活后紧跟补跑 `python -m minas_root --ha-remote --host <NAS_IP>` 再验收。
 - **安装其他 Docker 应用（如 Portainer / Dockge 或任意 Compose 服务）并接入小米 App 入口**：先完整阅读 [DOCKER_APP_GUIDE.md](DOCKER_APP_GUIDE.md)，按第四节通过 Dockge 堆栈部署（大体积数据挂载到 `/nas/pool0/...`），再按第五节接入统一 `app-keep` 实现小米 App 入口与保活。
 
 ### 第 4 步：逐项验收与安全收尾
