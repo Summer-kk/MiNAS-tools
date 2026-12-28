@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>MiNAS-tools 本地控制台</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('hyperweb-theme');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.setAttribute('data-theme', t);
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./assets/hyperweb.css" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="hw-topbar">
+      <div class="topbar-brand">
+        <div class="topbar-title-row">
+          <strong class="topbar-title">MiNAS-tools 控制台</strong>
+          <span class="status-pill mono" id="app-version">v0.4.0</span>
+          <span class="status-pill status-idle" id="run-badge">空闲</span>
+        </div>
+        <div class="topbar-sub">仅本机运行 · 不保存密码 · 写设备前二次确认</div>
+      </div>
+      <div class="topbar-actions">
+        <button class="hw-icon-btn" id="btn-guide" type="button">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M6.2 6.1a1.9 1.9 0 1 1 2.7 1.75c-.55.27-.9.72-.9 1.35" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="8" cy="11.4" r="0.85" fill="currentColor"/>
+          </svg>
+          <span>使用说明</span>
+        </button>
+        <button class="hw-icon-btn" id="btn-theme" type="button" aria-label="切换深浅色模式">
+          <svg id="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"></svg>
+          <span id="theme-label" class="mono">LIGHT</span>
+        </button>
+        <button class="hw-icon-btn btn-exit" id="btn-shutdown" type="button">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.2v5.2M5.2 4.1a4.8 4.8 0 1 0 5.6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span>安全退出</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="hw-banner hidden" id="connection-banner" role="alert">
+      <div class="hw-banner-content" id="connection-banner-text">本地服务连接已断开。</div>
+      <button class="hw-banner-close" id="btn-reconnect" type="button">重试</button>
+    </div>
+
+    <section class="hw-card status-strip" id="status-strip" aria-label="本地状态">
+      <span class="status-kicker mono">STATUS</span>
+      <span class="env-pill hidden" id="env-check" role="status"></span>
+      <span class="env-check-hint hidden" id="env-check-hint"></span>
+      <span class="status-divider" aria-hidden="true"></span>
+      <span class="status-item" id="status-last-check">最近体检：尚未体检</span>
+      <span class="status-divider" aria-hidden="true"></span>
+      <span class="status-item mono" id="status-root">2323：未知</span>
+    </section>
+
+    <main class="workspace-grid">
+      <aside class="control-column">
+        <div class="hw-seg tab-seg" id="flow-tabs" role="group" aria-label="操作流程">
+          <button class="hw-seg-btn active" type="button" data-tab="root" aria-pressed="true">root 权限与终端</button>
+          <button class="hw-seg-btn" type="button" data-tab="ssh" aria-pressed="false">SSH 与安全收尾</button>
+          <button class="hw-seg-btn" type="button" data-tab="ha" aria-pressed="false">Home Assistant 保活</button>
+        </div>
+
+        <div class="tab-panel" id="tab-root" data-tab-panel="root">
+          <section class="hw-stage step-card step-1" id="step-card-root-1">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 1</span>
+              <h2 class="hw-stage-title">提权前试跑检查（只读）</h2>
+              <span class="panel-tag tag-safe">只读</span>
+            </div>
+            <p class="step-desc">只读预检：检查证书、插件与指纹，不会向设备发送写请求。</p>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="dry_run">
+                <span class="step-action-title">提权前试跑检查</span>
+                <span class="step-action-sub">检查证书、插件与指纹，零写入</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="hw-stage step-card step-2" id="step-card-root-2">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 2</span>
+              <h2 class="hw-stage-title">一键获取 root 权限（写设备 · 自动还原）</h2>
+              <span class="panel-tag tag-warn">写设备</span>
+            </div>
+            <p class="step-desc">弹窗确认后才会执行；主流程结束会自动还原官方插件文件。</p>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action is-risky" type="button" data-action="run">
+                <span class="step-action-title">一键获取 root 权限</span>
+                <span class="step-action-sub">弹窗确认后执行，跑完自动还原官方文件</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="hw-stage step-card step-3" id="step-card-root-3">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 3</span>
+              <h2 class="hw-stage-title">打开 root 命令行窗口（需 2323）</h2>
+              <span class="panel-tag tag-info">需 2323</span>
+            </div>
+            <p class="step-desc">提权成功且设备尚未重启时，2323 处于开启状态。</p>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" id="btn-open-shell" type="button">
+                <span class="step-action-title">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/>
+                    <path d="M5 7l2 1.8L5 10.6M8.5 10.6H11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  打开 root 命令行窗口
+                </span>
+                <span class="step-action-sub">弹出系统命令行窗口，直接进入设备 root</span>
+              </button>
+            </div>
+            <p class="step-hint">用完后请切到「SSH 与安全收尾」清理公钥并重启设备关闭 2323。</p>
+          </section>
+        </div>
+
+        <div class="tab-panel hidden" id="tab-ssh" data-tab-panel="ssh">
+          <section class="hw-stage step-card step-1" id="step-card-ssh-1">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 1</span>
+              <h2 class="hw-stage-title">SSH 连接命令与清理公钥</h2>
+              <span class="panel-tag tag-warn">需 2323</span>
+            </div>
+            <p class="step-desc">22 端口登录后功能受限（完整控制请用 2323）；SSH 公钥重启不会自动消失，不用时请清理。</p>
+            <div class="ssh-command-card">
+              <code class="ssh-command-code mono" id="ssh-command">ssh -i ~/.ssh/id_ed25519_minas root@&lt;设备IP&gt;</code>
+              <button class="hw-icon-btn btn-compact" id="btn-copy-ssh" type="button">复制命令</button>
+            </div>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="clean">
+                <span class="step-action-title">清理 SSH 公钥并恢复 /root</span>
+                <span class="step-action-sub">需已开启 2323 端口；删除写入的 root 公钥并恢复 /root 目录</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="hw-stage step-card step-2" id="step-card-ssh-2">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 2</span>
+              <h2 class="hw-stage-title">重启设备关闭 2323</h2>
+              <span class="panel-tag tag-danger">收尾</span>
+            </div>
+            <p class="step-desc">2323 只在本次开机内有效；清理公钥后重启设备，端口才会关闭。</p>
+            <p class="step-hint">请在小米 App 重启一次设备以关闭 2323 端口；确认关闭后再关闭本控制台窗口。</p>
+          </section>
+        </div>
+
+        <div class="tab-panel hidden" id="tab-ha" data-tab-panel="ha">
+          <div class="hw-banner ha-hint" id="ha-hint" role="status">需设备已开启 2323 端口（未开启请先到「root 权限与终端」提权）。</div>
+
+          <section class="hw-stage step-card step-1" id="step-card-ha-1">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 1</span>
+              <h2 class="hw-stage-title">部署 / 更新保活</h2>
+              <span class="panel-tag tag-warn">需 2323</span>
+            </div>
+            <p class="step-desc">需要设备已开启 2323 端口；部署或更新 Home Assistant 挂载修复与 App 入口 / 图标保活。</p>
+            <div class="hw-field ha-port-field">
+              <label class="hw-label" for="opt-ha-port">HA 端口（默认 8123）</label>
+              <div class="hw-input-shell">
+                <input id="opt-ha-port" class="hw-input mono" type="number" min="1" max="65535" value="8123" />
+              </div>
+            </div>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="ha_keep">
+                <span class="step-action-title">部署 / 更新 Home Assistant 保活</span>
+                <span class="step-action-sub">挂载防错乱 + 小米 App 图标保活</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="hw-stage step-card step-2" id="step-card-ha-2">
+            <div class="hw-stage-header">
+              <span class="hw-stage-badge">STEP 2</span>
+              <h2 class="hw-stage-title">彻底卸载</h2>
+              <span class="panel-tag tag-danger">需 2323</span>
+            </div>
+            <p class="step-desc">不再需要保活时，彻底清理保活服务、入口与图标。</p>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="ha_unkeep">
+                <span class="step-action-title">彻底卸载 Home Assistant 保活</span>
+                <span class="step-action-sub">彻底清理保活服务、入口与 App 图标</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <details class="hw-card advanced-card" id="recovery-panel">
+          <summary class="advanced-summary">
+            <span class="panel-title">故障恢复与高级参数</span>
+            <span class="advanced-hint">异常恢复 / 开发调试 / 高级参数</span>
+          </summary>
+          <div class="advanced-body">
+            <p class="recovery-desc">下面的操作一般用不到。只有提权中途断电、强退或崩溃，导致官方插件目录可能没还原时，才需要「中断后还原」。</p>
+            <div class="action-stack">
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="restore">
+                <span class="step-action-title">中断后还原</span>
+                <span class="step-action-sub">仅在提权中途断电/强退后使用，把官方插件目录恢复原状</span>
+              </button>
+              <button class="hw-btn-secondary action-btn step-action" type="button" data-action="stage_only">
+                <span class="step-action-title">暂存验证</span>
+                <span class="step-action-sub">开发调试用，只上传解压不改名不触发</span>
+              </button>
+            </div>
+            <div class="advanced-form">
+              <div class="advanced-form-title">高级参数</div>
+              <div class="hw-field">
+                <label class="hw-label" for="opt-host">设备地址（host）</label>
+                <div class="hw-input-shell">
+                  <input id="opt-host" class="hw-input mono" type="text" placeholder="留空自动发现，如 192.168.1.100" />
+                </div>
+              </div>
+              <div class="hw-field">
+                <label class="hw-label" for="opt-cert-dir">证书目录（cert_dir）</label>
+                <div class="hw-input-shell">
+                  <input id="opt-cert-dir" class="hw-input mono" type="text" placeholder="留空自动搜索 minasCert" />
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="hw-field">
+                  <label class="hw-label" for="opt-pool">存储池（pool）</label>
+                  <div class="hw-input-shell">
+                    <input id="opt-pool" class="hw-input mono" type="text" value="pool0" />
+                  </div>
+                </div>
+                <div class="hw-field">
+                  <label class="hw-label" for="opt-plugin">借用插件（plugin）</label>
+                  <div class="hw-input-shell">
+                    <input id="opt-plugin" class="hw-input mono" type="text" placeholder="自动挑选" />
+                  </div>
+                </div>
+              </div>
+              <div class="hw-field">
+                <label class="hw-label" for="opt-ssh-key">SSH 私钥路径（ssh_key）</label>
+                <div class="hw-input-shell">
+                  <input id="opt-ssh-key" class="hw-input mono" type="text" placeholder="默认 ~/.ssh/id_ed25519_minas" />
+                </div>
+              </div>
+              <div class="hw-field">
+                <label class="hw-label" for="opt-shell-port">2323 端口</label>
+                <div class="hw-input-shell">
+                  <input id="opt-shell-port" class="hw-input mono" type="number" min="1" max="65535" value="2323" />
+                </div>
+              </div>
+              <label class="hw-switch-row">
+                <span class="hw-switch-text">体检时探测插件目录可写性（probe_write）</span>
+                <input id="opt-probe-write" type="checkbox" class="hw-switch-input" />
+                <span class="hw-switch-track"><span class="hw-switch-thumb"></span></span>
+              </label>
+            </div>
+          </div>
+        </details>
+      </aside>
+
+      <section class="main-column">
+        <section class="hw-card next-step-card" id="next-step-card" aria-live="polite">
+          <div class="next-step-layout">
+            <div class="next-step-main">
+              <div class="next-step-head">
+                <span class="next-step-badge mono">NEXT</span>
+                <h2 class="panel-title">下一步推荐</h2>
+                <span class="next-step-tag mono" id="next-step-tag">开始</span>
+              </div>
+              <p class="next-step-text" id="next-step-text">点击右上角「立即体检」或本卡片的主按钮开始。这一步只读，不会改动设备。</p>
+            </div>
+            <div class="next-step-side">
+              <button class="hw-btn-primary next-step-action" id="next-step-action" type="button"
+                      data-action="status">立即开始：设备安全体检</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="hw-spec report-card" id="report-card">
+          <div class="hw-spec-banner">
+            <div class="report-head-left">
+              <span class="hw-spec-title">体检结果摘要</span>
+              <span class="report-time mono" id="report-updated">尚未体检</span>
+            </div>
+            <div class="report-head-right">
+              <span class="hw-spec-pill" id="report-verdict">待检查</span>
+              <button class="hw-btn-primary global-check-btn action-btn" id="btn-global-check" type="button"
+                      data-action="status">立即体检</button>
+            </div>
+          </div>
+          <div class="report-body" id="report-body">
+            <div class="report-empty" id="report-empty">
+              点击右上角「立即体检」获取当前设备暴露面、系统状态与基线对比结果。
+            </div>
+            <div class="report-content hidden" id="report-content">
+              <div class="summary-grid" id="report-identity"></div>
+              <div class="checks-list" id="report-checks"></div>
+              <div class="diff-section hidden" id="report-diff-section">
+                <div class="diff-title">与上次基线相比</div>
+                <ul class="diff-list mono" id="report-diff-list"></ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="hw-card progress-card is-idle" id="step-progress-card" aria-live="polite">
+          <div class="log-head">
+            <div class="log-head-left">
+              <h2 class="panel-title">当前执行步骤</h2>
+              <span class="log-task-name mono" id="progress-state">尚未开始</span>
+            </div>
+          </div>
+          <div class="hw-banner fail-banner hidden" id="fail-banner" role="alert">
+            <div class="hw-banner-content">
+              <span class="fail-banner-tag mono">FAIL</span>
+              <span class="fail-banner-text" id="fail-banner-text"></span>
+            </div>
+          </div>
+          <div class="progress-list" id="step-progress-list"></div>
+        </section>
+
+        <details class="hw-card log-card log-details" id="log-details">
+          <summary class="log-summary">
+            <span class="log-summary-title">
+              <span class="panel-title">查看详细技术日志（排障用）</span>
+              <span class="log-count-badge mono" id="log-line-count">0 行</span>
+            </span>
+            <span class="log-summary-hint">点击展开 / 收起原始日志</span>
+          </summary>
+          <div class="log-body">
+            <div class="log-head">
+              <div class="log-head-left">
+                <span class="log-task-name mono" id="log-current-task">就绪</span>
+              </div>
+              <div class="log-tools">
+                <label class="log-autoscroll">
+                  <input id="chk-autoscroll" type="checkbox" checked />
+                  <span>自动滚动</span>
+                </label>
+                <button class="hw-icon-btn btn-compact" id="btn-copy-log" type="button">复制日志</button>
+                <button class="hw-icon-btn btn-compact" id="btn-clear-log" type="button">清空</button>
+                <button class="hw-icon-btn btn-compact" id="btn-scroll-bottom" type="button">回到底部</button>
+              </div>
+            </div>
+            <div class="log-stream" id="log-stream" role="log" aria-live="polite">
+              <div class="log-placeholder" id="log-placeholder">暂无执行日志。点击右上角「立即体检」开始。</div>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <dialog id="guide-dialog" class="hw-dialog guide-dialog" aria-labelledby="guide-dialog-title">
+      <div class="dialog-header guide-dialog-head">
+        <h3 class="dialog-title" id="guide-dialog-title">使用说明</h3>
+        <button class="hw-icon-btn btn-compact" id="btn-guide-close" type="button">关闭</button>
+      </div>
+      <div class="guide-doc">
+        <section class="guide-section">
+          <h4 class="guide-section-title"><span class="guide-section-no mono">01</span>使用前准备</h4>
+          <ul class="guide-list">
+            <li>电脑上已安装并登录「小米智能存储」桌面端（程序靠它找到设备证书与凭据）。</li>
+            <li>电脑与 NAS 在同一局域网，且能访问这台设备。</li>
+            <li>本页只监听本机回环地址，凭据只留在内存，写操作会弹窗二次确认。</li>
+          </ul>
+        </section>
+        <section class="guide-section">
+          <h4 class="guide-section-title"><span class="guide-section-no mono">02</span>三标签操作顺序</h4>
+          <ol class="guide-steps">
+            <li><strong>先做一次全局体检（设备安全体检）</strong>：点右侧「体检结果摘要」里的「立即体检 / 重新体检」（或「下一步推荐」里的主按钮），一次体检，三个标签页共享结果。</li>
+            <li><strong>root 权限与终端</strong>：按需依次「提权前试跑检查」→「一键获取 root 权限」→「打开 root 命令行窗口」（需设备已开启 2323）。</li>
+            <li><strong>SSH 与安全收尾</strong>：复制「ssh -i ... root@设备」登录命令 →「清理 SSH 公钥并恢复 /root」→ 在小米 App 重启一次设备关闭 2323。</li>
+            <li><strong>Home Assistant 保活</strong>：确认 2323 已开启后「部署 / 更新 Home Assistant 保活」；不再需要时「彻底卸载 Home Assistant 保活」。</li>
+          </ol>
+        </section>
+        <section class="guide-section">
+          <h4 class="guide-section-title"><span class="guide-section-no mono">03</span>哪些操作零写入、哪些会改设备</h4>
+          <ul class="guide-list">
+            <li><strong>零写入（只读）：</strong>「设备安全体检」「提权前试跑检查」默认只发送读取请求，不会改动设备。若在高级参数里勾选「探测插件目录可写性」，体检会临时建一个空目录再删掉，这是体检唯一的写动作。</li>
+            <li><strong>会写设备：</strong>「一键获取 root 权限」「暂存验证」「清理 SSH 公钥并恢复 /root」「Home Assistant 保活部署 / 卸载」「中断后还原」。它们都受安全护栏约束，执行前会弹窗确认。</li>
+            <li><strong>自动还原保障：</strong>提权主流程用 try/finally 包住，失败、异常或中断都会先还原官方插件目录；还原失败会明确报错。官方文件只允许改名 / 改回，绝不修改其内容。</li>
+            <li><strong>记得收尾：</strong>「SSH 与安全收尾」标签页里的清理只删除写入的 root 公钥并恢复 /root，2323 端口要重启设备才会关闭；公钥在重启后不会消失，必须靠清理删除。</li>
+          </ul>
+        </section>
+        <section class="guide-section">
+          <h4 class="guide-section-title"><span class="guide-section-no mono">04</span>常见问题与异常恢复</h4>
+          <ul class="guide-list">
+            <li><strong>「中断后还原」什么时候用？</strong>只有提权中途断电、强退、崩溃，导致官方插件目录可能没还原时才用；它在页面底部「故障恢复与高级参数」里，把官方插件目录恢复原状，不改公钥。</li>
+            <li><strong>为什么用完要重启设备？</strong>2323 是无鉴权的 root shell，只在本次开机内有效；重启后 2323 才会关闭，配合「SSH 与安全收尾」标签页里的清理才算收尾。</li>
+            <li><strong>提示找不到证书或设备？</strong>确认「小米智能存储」桌面端仍登录着这台设备，且电脑与 NAS 在同一局域网；顶部状态栏会提示桌面端证书是否就绪。</li>
+            <li><strong>提权没成功？</strong>设备已自动还原。先到「root 权限与终端」标签页跑「提权前试跑检查」确认预检，再重试「一键获取 root 权限」。</li>
+          </ul>
+        </section>
+      </div>
+    </dialog>
+
+    <dialog id="confirm-dialog" class="hw-dialog">
+      <div class="dialog-header">
+        <h3 class="dialog-title">写操作二次确认</h3>
+      </div>
+      <div class="hw-banner dialog-warn">
+        <div class="hw-banner-content">此操作将向设备写入或修改配置，请核对下方提示后再确认。</div>
+      </div>
+      <p class="dialog-question" id="confirm-question"></p>
+      <ul class="confirm-notes">
+        <li><strong>将会：</strong>按当前步骤执行受护栏约束的写操作。</li>
+        <li><strong>不会：</strong>修改官方插件源码内容，或把凭据写入磁盘。</li>
+        <li><strong>保障：</strong>异常时自动触发还原，随时可用「中断后还原」兜底。</li>
+      </ul>
+      <div class="dialog-actions">
+        <button class="hw-btn-secondary dialog-btn" id="btn-confirm-cancel" type="button">取消</button>
+        <button class="hw-btn-primary is-stop dialog-btn" id="btn-confirm-ok" type="button">确认执行</button>
+      </div>
+    </dialog>
+
+    <footer class="hw-footer">
+      <div class="hw-footer-brand">MINAS-TOOLS LOCAL CONSOLE</div>
+      <div class="mono">127.0.0.1 LOOPBACK ONLY · HYPERWEB</div>
+    </footer>
+  </div>
+
+  <script src="./assets/hyperweb.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>

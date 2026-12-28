@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minas-tools"
+version = "0.4.0"
+description = "面向自有小米智能存储的零依赖本地维护工具箱（安全体检、临时 root 终端、SSH 清理、Home Assistant 保活与 HyperWeb 控制台）"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+[project.scripts]
+minas-tools = "minas_root.cli:main"
+minas-root = "minas_root.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["minas_root*"]
+
+[tool.setuptools.package-data]
+"minas_root.webui" = ["assets/*"]
