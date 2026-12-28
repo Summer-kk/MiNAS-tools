@@ -4,7 +4,7 @@
 - 仅绑定 127.0.0.1:0（本机回环 + 随机端口），不对外暴露；
 - 启动生成一次性内存 Token（secrets.token_urlsafe(24)），`/` 与 `/api/*` 必须校验；
 - 串行互斥锁保护任务执行，同一时间仅允许一个设备操作运行；
-- 不反向导入 s01~s08 或 main.py，所有业务逻辑经 runner / baseline_loader 注入。
+- 不反向导入 s01~s09 或 main.py，所有业务逻辑经 runner / baseline_loader 注入。
 """
 import json
 import os
@@ -31,6 +31,8 @@ VALID_ACTIONS = (
     "clean",
     "ha_keep",
     "ha_unkeep",
+    "ha_remote",
+    "ha_unremote",
 )
 
 ACTION_LABELS = {
@@ -42,6 +44,8 @@ ACTION_LABELS = {
     "clean": "清理 SSH 公钥并恢复 /root",
     "ha_keep": "Home Assistant 保活部署",
     "ha_unkeep": "Home Assistant 保活卸载",
+    "ha_remote": "Home Assistant 远程访问开启",
+    "ha_unremote": "Home Assistant 远程访问关闭",
 }
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -104,7 +108,7 @@ class _ThreadedServer(ThreadingHTTPServer):
 class WebApp:
     """本地控制台服务封装。"""
 
-    def __init__(self, runner, version="0.4.0", baseline_loader=None,
+    def __init__(self, runner, version="0.5.0", baseline_loader=None,
                  shell_launcher=None, console=None, token=None,
                  env_checker=None, idle_shutdown_sec=0.0, sse_ping_sec=15.0):
         self.runner = runner

@@ -38,8 +38,9 @@ from minas_root.webui import server as c06_02_server
 from minas_root.restore import restore as s06_01_restore, clean as s06_02_clean
 from minas_root.status import collect as s07_01_collect, report as s07_02_report
 from minas_root import ha_keep as s08_01_keep
+from minas_root import ha_remote as s09_01_remote
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 RESULTS = ROOT / "runs" / "s01_discover" / "results" / "s01_summary.json"
 STATUS_BASELINE = ROOT / "runs" / "s07_status" / "results" / "status.json"
 
@@ -69,6 +70,10 @@ def parse_args(argv=None):
                         help="部署/更新 Home Assistant 挂载修复与 App 入口保活（走 2323 root shell）")
     parser.add_argument("--ha-unkeep", action="store_true",
                         help="彻底卸载 Home Assistant 保活与 App 入口（走 2323 root shell）")
+    parser.add_argument("--ha-remote", action="store_true",
+                        help="开启/更新 Home Assistant 远程访问（nginx 反代 + WebSocket，走 2323 root shell）")
+    parser.add_argument("--ha-unremote", action="store_true",
+                        help="关闭 Home Assistant 远程访问并还原配置（走 2323 root shell）")
     parser.add_argument("--ha-port", type=int, default=s08_01_keep.DEFAULT_HA_PORT,
                         help="Home Assistant 端口（默认 %d）" % s08_01_keep.DEFAULT_HA_PORT)
     parser.add_argument("--probe-write", action="store_true",
@@ -91,6 +96,7 @@ MENU_OPTIONS = (
     ("5", "清理持久化痕迹（删公钥行并把 root home 改回 /root）"),
     ("6", "进入 root 终端（直连 2323，无需 nc）"),
     ("7", "Home Assistant 保活与 App 图标（部署/卸载，需 2323）"),
+    ("8", "Home Assistant 远程访问（nginx 反代 + WebSocket，开启/关闭，需 2323）"),
     ("0", "退出"),
 )
 
@@ -100,11 +106,18 @@ HA_MENU_OPTIONS = (
     ("0", "返回"),
 )
 
+HA_REMOTE_MENU_OPTIONS = (
+    ("1", "开启/更新远程访问"),
+    ("2", "关闭远程访问"),
+    ("0", "返回"),
+)
+
 
 def _has_explicit_mode(args):
     """是否传了明确的子模式（菜单模式下显式子模式优先，不再弹菜单）。"""
     return bool(args.status or args.dry_run or args.stage_only or args.restore
-                or args.clean or args.shell or args.ha_keep or args.ha_unkeep)
+                or args.clean or args.shell or args.ha_keep or args.ha_unkeep
+                or args.ha_remote or args.ha_unremote)
 
 
 def apply_menu(args, ui):
@@ -121,6 +134,16 @@ def apply_menu(args, ui):
             if sub == "2":
                 args.ha_unkeep = True
                 return "7"
+            continue                # 0 返回：回到主菜单重新选择
+        if choice == "8":
+            sub = ui.choose("Home Assistant 远程访问（nginx 反代 + WebSocket）：",
+                            HA_REMOTE_MENU_OPTIONS, default="0")
+            if sub == "1":
+                args.ha_remote = True
+                return "8"
+            if sub == "2":
+                args.ha_unremote = True
+                return "8"
             continue                # 0 返回：回到主菜单重新选择
         if choice == "1":
             args.status = True
@@ -145,6 +168,8 @@ def guard_mode(args):
         return "readonly"
     if args.ha_keep or args.ha_unkeep:
         return "ha_keep"
+    if args.ha_remote or args.ha_unremote:
+        return "ha_remote"
     if args.status:
         return "swap" if args.probe_write else "readonly"
     if args.restore:
@@ -589,6 +614,71 @@ def run_ha_keep(args, ui, found, uninstall):
                     next_step="若刚部署请稍等数秒重跑 --ha-keep 查看；要撤销则执行 --ha-unkeep。")
 
 
+HA_REMOTE_VERIFY_ATTEMPTS = 20
+HA_REMOTE_VERIFY_WAIT = 3
+HA_REMOTE_RUN_HOLD = 30
+
+
+def run_ha_remote(args, ui, found, uninstall):
+    """--ha-remote / --ha-unremote：经 2323 root shell 开启或关闭 HA 远程访问。"""
+    uid = found["item"]["uid"]
+    host = found["host"]
+    try:
+        if uninstall:
+            commands = s09_01_remote.uninstall_commands(uid)
+        else:
+            commands = s09_01_remote.install_commands(uid, args.pool, args.ha_port)
+        verify = s09_01_remote.verify_commands(uid, args.pool, args.ha_port)
+    except ValueError as exc:
+        raise ToolError("Home Assistant 远程访问参数不合法：%s" % exc,
+                        exit_code=EXIT_PRECONDITION) from None
+    action = "关闭" if uninstall else "开启/更新"
+    ui.step("%s Home Assistant 远程访问（%s:%d）" % (action, host, args.shell_port))
+    ui.ok("目标 uid=%s，HA 端口 %d，共 %d 条命令（2323 root shell）"
+          % (uid, args.ha_port, len(commands)))
+    if uninstall:
+        ui.detail("还原 HA http 配置、移除卡片远程按钮、删除 nginx 反代与 /data/ha-remote，并重启 HA 容器")
+    else:
+        ui.detail("写入 nginx 反代配置与 /data/ha-remote/apply.py，nginx -t/reload 通过后"
+                  "让 HA 信任本机反代并重启容器")
+    question = "确认在这台设备上%s Home Assistant 远程访问（nginx 反代 + WebSocket）吗？" % action
+    if not args.yes and not ui.ask(question, default=False):
+        ui.ok("已取消，设备没有被改动。")
+        return EXIT_OK
+
+    fields, ok = {}, False
+    try:
+        # nginx reload 与 docker restart 都要几秒：hold 让 PTY 保持到命令跑完再关
+        c04_01_raw.run(host, args.shell_port, commands, wait=0.15,
+                       hold=HA_REMOTE_RUN_HOLD)
+        for attempt in range(HA_REMOTE_VERIFY_ATTEMPTS):
+            text = c04_01_raw.run(host, args.shell_port, verify, wait=0.4)
+            fields = s09_01_remote.parse_status(text)
+            ok = (s09_01_remote.uninstall_ok(fields) if uninstall
+                  else s09_01_remote.install_ok(fields))
+            if ok:
+                break
+            if attempt + 1 < HA_REMOTE_VERIFY_ATTEMPTS:
+                time.sleep(HA_REMOTE_VERIFY_WAIT)
+    except OSError as exc:
+        raise ToolError("连不上 root shell（%s:%d）：%s" % (host, args.shell_port, exc),
+                        exit_code=EXIT_PRECONDITION,
+                        next_step="先用 [3] 一键提权，或确认 2323 仍在监听。") from None
+
+    ui.step("结果")
+    for key in ("CONF", "APPLY", "DIR", "NGINX", "PROXY", "BTN", "UI", "CARD",
+                "BACKUP", "BACKUPS", "CARDMARK", "UIMARK", "HA", "PORT"):
+        if key in fields:
+            ui.info("  %s=%s" % (key, fields[key]))
+    if ok:
+        ui.ok("Home Assistant 远程访问已%s。" % action)
+        return EXIT_OK
+    raise ToolError("Home Assistant 远程访问核验未通过（%s）。" % action,
+                    exit_code=EXIT_RESTORE,
+                    next_step="若刚开启请等 HA 容器重启完成后重跑 --ha-remote；"
+                              "要撤销则执行 --ha-unremote，或看上面各字段定位。")
+
+
 def run_status(args, ui, found):
     """--status：只读体检 + 与上次基线对比。"""
     if args.probe_write and not args.yes:
@@ -668,6 +758,9 @@ def _dispatch(args, ui):
 
     if args.ha_keep or args.ha_unkeep:
         return run_ha_keep(args, ui, found, args.ha_unkeep)
+
+    if args.ha_remote or args.ha_unremote:
+        return run_ha_remote(args, ui, found, args.ha_unremote)
 
     if args.status:
         return run_status(args, ui, found)
@@ -796,6 +889,8 @@ def _build_gui_args(base_args, action, options):
         shell=False,
         ha_keep=(action == "ha_keep"),
         ha_unkeep=(action == "ha_unkeep"),
+        ha_remote=(action == "ha_remote"),
+        ha_unremote=(action == "ha_unremote"),
         ha_port=int(opts.get("ha_port") or base_args.ha_port or s08_01_keep.DEFAULT_HA_PORT),
         probe_write=bool(opts.get("probe_write", False)),
         yes=False,

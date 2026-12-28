@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minas-tools"
-version = "0.4.0"
-description = "面向自有小米智能存储的零依赖本地维护工具箱（安全体检、临时 root 终端、SSH 清理、Home Assistant 保活与 HyperWeb 控制台）"
+version = "0.5.0"
+description = "面向自有小米智能存储的零依赖本地维护工具箱（安全体检、临时 root 终端、SSH 清理、Home Assistant 保活与远程访问、HyperWeb 控制台）"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

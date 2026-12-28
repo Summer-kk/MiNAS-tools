@@ -9,12 +9,12 @@ title: "[Bug] "
 ## 环境信息
 - 操作系统：（如 Windows 11）
 - Python 版本：（如 3.12）
-- MiNAS-tools 版本：（如 v0.4.0）
+- MiNAS-tools 版本：（如 v0.5.0）
 - 启动方式：（如双击 `运行.cmd` / `python -m minas_root --gui`）
 
 ## 复现步骤
-1. 
-2. 
+1.
+2.
 
 ## 实际现象与脱敏日志
 ```text

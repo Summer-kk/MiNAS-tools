@@ -6,7 +6,7 @@
 建连之前调用本模块的检查函数；越界一律抛 ``PermissionError``（``OSError`` 子类，
 现有的 ``except OSError`` 照样接得住，但请求根本不会发出去）。
 
-五种模式（只拦写，读不改变设备；``--stage-only`` 的预检仍要读 ``plugin/``）：
+六种模式（只拦写，读不改变设备；``--stage-only`` 的预检仍要读 ``plugin/``）：
 
 - ``readonly``：禁止一切 WebDAV 写方法与写 API；2323 只允许只读命令。
 - ``sandbox``：WebDAV 写只允许 ``/<pool>/data/minas-root`` 及其子路径；
@@ -22,6 +22,12 @@
   ``/data/plugin/www/icon/homeassistant.icon``、``/dev/null``）、
   ``systemctl`` 的 ``daemon-reload``/``ha-keep.*`` 操作与
   ``/usr/bin/python3 /data/ha-keep/ensure.py [--uninstall]``。
+- ``ha_remote``：禁 WebDAV 写与写 API；2323 只放行 HA 远程访问白名单路径
+  （``/tmp/haremote.b64``、``/etc/nginx/conf.d/luci/ha_proxy.conf``、``/data/ha-remote``
+  及其子路径、``/dev/null``）与命令：``/usr/sbin/nginx -t|(-s reload)``、
+  ``/usr/bin/python3 /data/ha-remote/apply.py --enable|--disable|--verify``、
+  ``/data/docker/docker restart homeassistant``、``base64 -d /tmp/haremote.b64``，
+  以及写白名单路径的 ``rm``/``mkdir``/``chmod`` 和只读查看命令。
 
 池名必须是 ``[A-Za-z0-9_]{1,16}``；``configure`` 指定了 ``pool`` 时只放行该池。
 URL 路径会先反复 URL 解码再检查，拒绝 ``..``、``.``、空段、根目录 ``/`` 和非白名单路径。
@@ -32,7 +38,7 @@ import re
 import shlex
 import urllib.parse
 
-MODES = ("readonly", "sandbox", "swap", "clean", "ha_keep")
+MODES = ("readonly", "sandbox", "swap", "clean", "ha_keep", "ha_remote")
 DEFAULT_MODE = "swap"
 
 _POOL_RE = re.compile(r"[A-Za-z0-9_]{1,16}\Z")
@@ -212,7 +218,7 @@ def check_dav(method, path, headers=None):
 
     if verb in _READ_METHODS:
         return None
-    if _mode in ("readonly", "clean", "ha_keep"):
+    if _mode in ("readonly", "clean", "ha_keep", "ha_remote"):
         raise _blocked("%s 模式禁止 WebDAV 写方法 %s %s" % (_mode, verb, path))
 
     if _mode == "sandbox":
@@ -308,7 +314,7 @@ def check_api(path, payload=None):
         return None
     if name != _DECOMPRESS:
         raise _blocked("API %s 不在白名单" % name)
-    if _mode in ("readonly", "clean", "ha_keep"):
+    if _mode in ("readonly", "clean", "ha_keep", "ha_remote"):
         raise _blocked("%s 模式禁止写 API %s" % (_mode, name))
     if _mode not in ("sandbox", "swap"):
         raise _blocked("%s 模式禁止写 API %s" % (_mode, name))
@@ -409,6 +415,14 @@ def _check_redirect(token, target, mode):
             return
         if not _hakeep_target(target):
             raise _blocked("ha_keep 模式只允许写保活白名单目标，拒绝重定向到 %r" % target)
+        return
+    if mode == "ha_remote":
+        if target == "/dev/null":
+            return
+        if token in (">&", ">>&") and (target.isdigit() or target == "-"):
+            return
+        if not _haremote_target(target):
+            raise _blocked("ha_remote 模式只允许写远程访问白名单目标，拒绝重定向到 %r" % target)
         return
     # 只读模式：只允许丢弃到 /dev/null 或文件描述符复制（2>&1、>&2、2>&-）
     if target == "/dev/null":
@@ -716,11 +730,93 @@ def _check_hakeep_command(cmd, args, raw=None):
     _check_readonly_command(cmd, args)
 
 
+# ---- ha_remote 模式：只放行 HA 远程访问自己的路径与命令 ----
+
+_HAREMOTE_PATTERNS = (
+    "/tmp/haremote.b64",
+    "/etc/nginx/conf.d/luci/ha_proxy.conf",
+    "/data/ha-remote",
+    "/data/ha-remote/*",
+    "/dev/null",
+)
+# mkdir 允许创建反代配置所在的父目录；rm/chmod/重定向仍只允许具体文件或 /data/ha-remote 树
+_HAREMOTE_MKDIR_PATTERNS = _HAREMOTE_PATTERNS + ("/etc/nginx/conf.d/luci",)
+_HAREMOTE_WRITERS = frozenset(("rm", "mkdir", "chmod"))
+_HAREMOTE_MODES = frozenset(("644", "755"))
+_HAREMOTE_APPLY_FLAGS = frozenset(("--enable", "--disable", "--verify"))
+_HAREMOTE_READERS = frozenset((
+    "echo", "printf", "ls", "grep", "wc", "netstat", "true",
+))
+
+
+def _haremote_target(target, patterns=_HAREMOTE_PATTERNS):
+    """ha_remote 写目标白名单：拒绝穿越段、相对路径、额外通配与越界路径。"""
+    if not isinstance(target, str) or not target.startswith("/"):
+        return False
+    if any(ch in target for ch in ("\\", "?", "[", "]", "*", "\x00")):
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in target):
+        return False
+    if any(part in ("", ".", "..") for part in target.split("/")[1:]):
+        return False
+    normal = _norm_target(target)
+    return any(fnmatch.fnmatchcase(normal, pattern) for pattern in patterns)
+
+
+def _check_haremote_writes(cmd, args):
+    """rm/mkdir/chmod 的操作目标必须全部落在远程访问白名单内。"""
+    operands = _rm_mv_operands(args)
+    if not operands:
+        raise _blocked("ha_remote 模式的 %s 缺少操作目标" % cmd)
+    targets = operands
+    if cmd == "chmod":
+        if len(operands) < 2 or operands[0] not in _HAREMOTE_MODES:
+            raise _blocked("ha_remote 模式的 chmod 只允许 644 或 755 与白名单目标")
+        targets = operands[1:]
+    patterns = _HAREMOTE_MKDIR_PATTERNS if cmd == "mkdir" else _HAREMOTE_PATTERNS
+    for target in targets:
+        if not _haremote_target(target, patterns):
+            raise _blocked("ha_remote 模式的 %s 目标越界: %r" % (cmd, target))
+
+
+def _check_haremote_command(cmd, args, raw=None):
+    """ha_remote shell 闸门：只放行 HA 远程访问所需的白名单命令与目标。"""
+    token = raw if raw is not None else cmd
+    if cmd == "nginx":
+        if token == "/usr/sbin/nginx" and args in (["-t"], ["-s", "reload"]):
+            return
+        raise _blocked("ha_remote 模式的 nginx 只允许 /usr/sbin/nginx -t 或 -s reload")
+    if cmd in ("python", "python2", "python3"):
+        if (token == "/usr/bin/python3" and len(args) == 2
+                and args[0] == "/data/ha-remote/apply.py"
+                and args[1] in _HAREMOTE_APPLY_FLAGS):
+            return
+        raise _blocked("ha_remote 模式的 python 只允许 /usr/bin/python3 "
+                       "/data/ha-remote/apply.py --enable|--disable|--verify")
+    if cmd == "docker":
+        if token == "/data/docker/docker" and args == ["restart", "homeassistant"]:
+            return
+        raise _blocked("ha_remote 模式的 docker 只允许 /data/docker/docker restart homeassistant")
+    if cmd == "base64":
+        if args == ["-d", "/tmp/haremote.b64"]:
+            return
+        raise _blocked("ha_remote 模式的 base64 只允许 -d /tmp/haremote.b64")
+    if cmd in _HAREMOTE_WRITERS:
+        _check_haremote_writes(cmd, args)
+        return
+    if cmd in _HAREMOTE_READERS:
+        _check_readonly_command(cmd, args)
+        return
+    raise _blocked("ha_remote 模式不允许命令 %s" % cmd)
+
+
 def _check_command(cmd, args, mode, raw=None):
     if mode == "clean":
         _check_clean_command(cmd, args)
     elif mode == "ha_keep":
         _check_hakeep_command(cmd, args, raw)
+    elif mode == "ha_remote":
+        _check_haremote_command(cmd, args, raw)
     else:
         _check_readonly_command(cmd, args)
 

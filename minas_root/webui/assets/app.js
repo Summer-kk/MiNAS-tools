@@ -25,6 +25,8 @@
     clean: "清理 SSH 公钥并恢复 /root",
     ha_keep: "Home Assistant 保活部署",
     ha_unkeep: "Home Assistant 保活卸载",
+    ha_remote: "Home Assistant 远程访问开启",
+    ha_unremote: "Home Assistant 远程访问关闭",
     stage_only: "暂存验证",
   };
   const ACTION_TABS = {
@@ -35,6 +37,8 @@
     clean: "ssh",
     ha_keep: "ha",
     ha_unkeep: "ha",
+    ha_remote: "ha",
+    ha_unremote: "ha",
     restore: null,
     stage_only: null,
   };
@@ -46,6 +50,8 @@
     clean: 1,
     ha_keep: 1,
     ha_unkeep: 2,
+    ha_remote: 3,
+    ha_unremote: 4,
     restore: 0,
     stage_only: 0,
   };
@@ -269,7 +275,7 @@
     const rootReady = Boolean(lastReport && analyzeReport(lastReport.report).root);
     if (rootReady) {
       els.haHint.className = "hw-banner ha-hint is-ready";
-      els.haHint.textContent = "最近体检显示 2323 端口已连通，可以继续部署、更新或卸载 Home Assistant 保活。";
+      els.haHint.textContent = "最近体检显示 2323 端口已连通，可以继续部署、更新或卸载 Home Assistant 保活，或开启 / 关闭远程访问。";
     } else {
       els.haHint.className = "hw-banner ha-hint";
       els.haHint.textContent = "需设备已开启 2323 端口（未开启请先到「root 权限与终端」提权）。";
@@ -517,6 +523,16 @@
         setNextStep("ok", "已卸载",
           "Home Assistant 保活已卸载。若接下来不再使用 root，请到「SSH 与安全收尾」标签页清理公钥并重启设备。",
           { label: "去执行：清理 SSH 公钥", action: "clean" });
+        break;
+      case "ha_remote":
+        setNextStep("ok", "已开启",
+          "Home Assistant 远程访问已开启。现在可在小米智能存储 App 的 Home Assistant 卡片里用「远程访问 Home Assistant」按钮同源打开；不再需要时请到「Home Assistant 保活与远程」标签页执行「关闭 Home Assistant 远程访问」。",
+          { label: "重新体检：确认状态", action: "status" });
+        break;
+      case "ha_unremote":
+        setNextStep("ok", "已关闭",
+          "Home Assistant 远程访问已关闭，nginx 反代、HA 信任配置与卡片远程按钮已还原，HA 容器已重启。",
+          { label: "重新体检：确认状态", action: "status" });
         break;
       case "stage_only":
         setNextStep("ok", "已校验",

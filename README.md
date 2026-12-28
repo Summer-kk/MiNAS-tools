@@ -4,17 +4,17 @@
 
 **面向自有小米智能存储（RP05）的零依赖小白友好一键维护工具箱**
 
-安全体检 · 临时 root 终端 · SSH 公钥清理 · Home Assistant 保活 · HyperWeb 本地可视化控制台
+安全体检 · 临时 root 终端 · SSH 公钥清理 · Home Assistant 保活与远程访问 · HyperWeb 本地可视化控制台
 
 [![CI](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.4.0-0D6EFF?style=flat-square)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v0.5.0-0D6EFF?style=flat-square)](pyproject.toml)
 [![Python](https://img.shields.io/badge/Python-3.9%E2%80%933.14-3776AB?style=flat-square)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-2E7D32?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-4B5563?style=flat-square)](LICENSE)
 
 </div>
 
-[30 秒上手](#30-秒上手) · [核心功能](#核心功能) · [使用前提与安全边界](#使用前提与安全边界) · [安全护栏](#安全护栏) · [命令行与打包参考](#命令行与打包参考)
+[30 秒上手](#30-秒上手) · [核心功能](#核心功能) · [实战指南与 AI 协助部署](#实战指南与-ai-协助部署) · [使用前提与安全边界](#使用前提与安全边界) · [安全护栏](#安全护栏) · [命令行与打包参考](#命令行与打包参考)
 
 > **免责声明**：本工具仅限**自有设备**维护，风险自负。写设备前会弹出二次确认，主流程结束自动还原官方插件文件；请先阅读「[使用前提与安全边界](#使用前提与安全边界)」与 [SECURITY.md](SECURITY.md) 确认可接受后再运行。
 
@@ -23,8 +23,8 @@
 小米智能存储固件更新封掉了早期注入链。`MiNAS-tools` 复用官方桌面端自身的信任链（本地客户端证书 + WebDAV + 原厂解压接口 + 插件网页入口），把复杂的维护流程封装成**双击即开的本地可视化控制台**：
 
 - **零安装、零依赖**：纯 Python 3.9–3.14 标准库实现，无需 `pip install`，Windows 下直接双击 `运行.cmd` 无黑框拉起最大化横屏控制台。
-- **小白友好三流程**：顶部状态条自动检测本地桌面端证书与设备状态；一次全局体检三页共享，左侧分段切换 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活**，配「下一步推荐」直达主按钮与「使用说明」手册。
-- **安全可逆**：证书、令牌与 WebDAV 口令只在内存使用不落盘；5 档底层护栏 + 写前二次确认；提权流程用 `try/finally` 兜底，跑完自动还原官方目录并逐项校验指纹。
+- **小白友好三流程**：顶部状态条自动检测本地桌面端证书与设备状态；一次全局体检三页共享，左侧分段切换 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活与远程**，配「下一步推荐」直达主按钮与「使用说明」手册。
+- **安全可逆**：证书、令牌与 WebDAV 口令只在内存使用不落盘；6 档底层护栏 + 写前二次确认；提权流程用 `try/finally` 兜底，跑完自动还原官方目录并逐项校验指纹。
 
 ## 界面预览
 
@@ -54,7 +54,7 @@ python -m minas_root --gui
 3. 在左侧按需选择对应标签，顺着「下一步推荐」主按钮完成操作：
    - **root 权限与终端**：试跑检查 → 一键获取 root 权限 → 打开 root 命令行窗口。
    - **SSH 与安全收尾**：复制 SSH 连接命令 → 清理 SSH 公钥并恢复 `/root` → 在小米 App 重启设备关闭 2323。
-   - **Home Assistant 保活**：设置端口（默认 `8123`）→ 部署 / 更新保活，或随时彻底卸载。
+   - **Home Assistant 保活与远程**：设置端口（默认 `8123`）→ 部署 / 更新保活 → 需要时开启 / 更新远程访问（443 nginx 反代 + WebSocket）；不再需要时分别彻底卸载或关闭远程访问。
 
 ## 核心功能
 
@@ -66,7 +66,27 @@ python -m minas_root --gui
 | **root 命令行窗口** | 内置客户端外弹系统终端直连 2323，无需安装 `nc` | 否 |
 | **SSH 与安全收尾** | 一键复制 SSH 命令；清理持久化 root 公钥并把 root home 改回 `/root` | 是（需 2323） |
 | **Home Assistant 保活** | 修复开机错挂 `tmpfs` 并保活小米 App 入口与图标；支持一键彻底卸载 | 是（需 2323） |
+| **Home Assistant 远程访问** | 通过小米智能存储 App 的 443 nginx 反代与 WebSocket 透传同源访问 HA；让 HA 信任本机反代并给 App 卡片加远程按钮；支持一键关闭还原 | 是（需 2323） |
 | **故障恢复（折叠区）** | 提权中途断电/强退后的「中断后还原」（无需 root）与调试用「暂存验证」 | 是 |
+
+## 实战指南与 AI 协助部署
+
+仓库 `docs/` 内置了面向小米智能存储 RP05 的实测避坑与部署指南：
+
+- [Home Assistant 完整安装指南](docs/HA_INSTALL_GUIDE.md)：环境核查、容器部署、米家集成、保活与远程访问全流程。
+- [Docker 应用与 App 入口接入指南](docs/DOCKER_APP_GUIDE.md)：Portainer / Dockge 等容器部署与小米 App 入口定时保活。
+- [AI Agent 协助部署操作守则](docs/AGENT_DEPLOY_GUIDE.md)：给外部 AI 编程助手（Claude Code / Codex / Cursor 等）阅读的安全红线与标准流程。
+
+<details>
+<summary>小白如何让 AI 助手帮你安全部署？（复制一句话即可）</summary>
+
+把下面这段提示词直接发给你正在使用的 AI 助手（先在仓库根目录打开它）：
+
+```text
+请先完整阅读 docs/AGENT_DEPLOY_GUIDE.md 和 docs/HA_INSTALL_GUIDE.md（如需装其他 Docker 应用请看 docs/DOCKER_APP_GUIDE.md）。严格遵守文档中的 5 条红线：先执行 python -m minas_root --status 做只读体检，每一步写入设备前先用通俗语言说明并等我确认后再执行，全部完成后提醒我清理公钥并重启设备关闭 2323 端口。
+```
+
+</details>
 
 ## 使用前提与安全边界
 
@@ -75,6 +95,7 @@ python -m minas_root --gui
 - **公钥是持久的**：提权写入的公钥位于 `/etc/dropbear/authorized_keys` 与 root 的 `~/.ssh/authorized_keys`，重启不消失；用完务必清理。
 - **2323 是无鉴权裸 root shell**：仅在本次开机内有效；清理公钥后请在小米 App 重启设备关闭 2323，请勿误删 `/nas` 或 `/data`。
 - **Home Assistant 保活是显式持久化**：仅在主动部署时安装 `systemd timer`，随时可彻底卸载，不改官方插件与 nginx。
+- **Home Assistant 远程访问也是显式持久化**：`--ha-remote` 会写入设备 nginx 反代配置、修改 HA 的 http 信任配置并给 App 入口卡片加同源按钮，重启后仍生效；不需要时用 `--ha-unremote` 还原并清理（只动本工具自己的配置与备份）。
 
 ## 安全护栏
 
@@ -87,6 +108,7 @@ python -m minas_root --gui
 | `swap` | 正式提权、`--restore`、`--status --probe-write` | 在 `sandbox` 上额外放行受控插件路径与状态探测目录 |
 | `clean` | `--clean` | 只放行清理命令与两处 `authorized_keys`、`/tmp/` 等白名单目标 |
 | `ha_keep` | `--ha-keep` / `--ha-unkeep` | 只放行 Home Assistant 保活白名单路径与 systemd 单元 |
+| `ha_remote` | `--ha-remote` / `--ha-unremote` | 只放行 HA 远程访问白名单路径、nginx / apply.py / docker restart 与只读查看命令 |
 
 ## 命令行与打包参考
 
@@ -106,6 +128,8 @@ python -m minas_root --clean --host 192.168.1.100 # 清理持久化公钥
 python -m minas_root --restore                    # 中断后还原
 python -m minas_root --ha-keep                    # 部署/更新 Home Assistant 保活
 python -m minas_root --ha-unkeep                  # 彻底卸载 Home Assistant 保活
+python -m minas_root --ha-remote                  # 开启/更新 Home Assistant 远程访问
+python -m minas_root --ha-unremote                # 关闭 Home Assistant 远程访问
 ```
 
 </details>

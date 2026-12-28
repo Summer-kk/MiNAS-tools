@@ -17,8 +17,12 @@ _MARK = re.compile(r"__(UNAME|UPTIME|DISK|MEM|FAILED|FAILEDNAMES|PORTS|ROOTHOME|
                    r"|AK_DROPBEAR|AK_HOME|SOCAT|DOCKER)__=([^\r\n]*)")
 
 
-def run(host, port, lines, wait=1.2, timeout=8):
-    """逐条执行并返回全部输出（含 tty 回显与提示符）。连不上抛 OSError。"""
+def run(host, port, lines, wait=1.2, timeout=8, hold=0.0):
+    """逐条执行并返回全部输出（含 tty 回显与提示符）。连不上抛 OSError。
+
+    ``hold`` 在最后一行发完后继续守着连接指定秒数：PTY 断开时前台命令会收到挂断，
+    像 nginx reload、docker restart 这种需要几秒的命令必须等它跑完再关连接。
+    """
     c02_05_guard.check_shell(lines)
     sock = socket.create_connection((host, port), timeout=timeout)
     sock.settimeout(0.8)
@@ -32,6 +36,18 @@ def run(host, port, lines, wait=1.2, timeout=8):
         for line in lines:
             sock.sendall((line + "\n").encode())
             end = time.time() + wait
+            while time.time() < end:
+                try:
+                    data = sock.recv(65536)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if not data:
+                    break
+                out += data
+        if hold:
+            end = time.time() + hold
             while time.time() < end:
                 try:
                     data = sock.recv(65536)

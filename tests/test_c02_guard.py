@@ -22,6 +22,7 @@ from minas_root import stage as s04_01_stage
 from minas_root.swap import swap as s05_01_swap
 from minas_root.restore import clean as s06_02_clean
 from minas_root.status import collect as s07_01_collect
+from minas_root import ha_remote
 
 PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKq test@host"
 DECOMPRESS_OK = {"src_path": "/home/u1/pool0/data/minas-root/baidupan.zip",
@@ -962,6 +963,57 @@ class LauncherTextTests(unittest.TestCase):
         raw = c05_01_bundle._summary_crlf(text.replace("{entry}", "minas-root.pyz"))
         raw.encode("ascii")
         self.assertNotIn(b"\n", raw.encode("ascii").replace(b"\r\n", b""))
+
+
+class HaRemoteGuardTests(GuardBase):
+    """ha_remote 模式：只放行 HA 远程访问白名单路径与命令，其余写操作全拦截。"""
+
+    def setUp(self):
+        super().setUp()
+        guard.configure("ha_remote", pool="pool0")
+
+    def test_webdav_and_api_writes_are_blocked(self):
+        for method in ("PUT", "MKCOL", "MOVE", "DELETE"):
+            with self.subTest(method=method):
+                with self.assertRaises(PermissionError):
+                    guard.check_dav(method, "/pool0/data/minas-root/x",
+                                    {"Destination": "/pool0/data/minas-root/y"})
+        with self.assertRaises(PermissionError):
+            guard.check_api("filemgr/decompress", DECOMPRESS_OK)
+        guard.check_dav("PROPFIND", "/pool0/plugin/")
+        guard.check_api("system/get_system_version", {})
+
+    def test_generated_commands_pass(self):
+        groups = (
+            ha_remote.install_commands("100001", "pool0", 8123),
+            ha_remote.uninstall_commands("100001"),
+            ha_remote.verify_commands("100001", "pool0", 8123),
+            ha_remote.verify_commands(),
+        )
+        for lines in groups:
+            for line in lines:
+                with self.subTest(line=line):
+                    guard.check_shell([line])
+
+    def test_out_of_bounds_and_unauthorized_commands_are_blocked(self):
+        for line in (
+            "rm -rf /nas/pool0/data",
+            "rm -rf /etc",
+            "rm -rf /etc/nginx/conf.d/luci",
+            "rm -rf /data/ha-remote/../etc/passwd",
+            "python3 -c 'print(1)'",
+            "/usr/bin/python3 /data/ha-remote/apply.py --evil",
+            "/usr/sbin/nginx -s stop",
+            "/data/docker/docker restart other",
+            "base64 -d /etc/passwd",
+            "echo x > /etc/passwd",
+            "chmod 777 /data/ha-remote/apply.py",
+            "cp /tmp/haremote.b64 /etc/nginx/conf.d/luci/ha_proxy.conf",
+            "systemctl stop docker.service",
+        ):
+            with self.subTest(line=line):
+                with self.assertRaises(PermissionError):
+                    guard.check_shell([line])
 
 
 class SentinelTests(GuardBase):

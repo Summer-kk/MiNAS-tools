@@ -213,6 +213,8 @@ class StaticUiTests(unittest.TestCase):
             "SSH 与安全收尾", "复制「ssh -i ... root@设备」登录命令",
             "清理 SSH 公钥并恢复 /root", "重启一次设备关闭 2323",
             "Home Assistant 保活", "部署 / 更新 Home Assistant 保活", "彻底卸载 Home Assistant 保活",
+            "Home Assistant 保活与远程", "开启 / 更新 Home Assistant 远程访问",
+            "关闭 Home Assistant 远程访问",
             "「SSH 与安全收尾」标签页里的清理才算收尾",
             "先到「root 权限与终端」标签页跑「提权前试跑检查」",
         ):
@@ -251,13 +253,13 @@ class StaticUiTests(unittest.TestCase):
             self.assertIn('data-tab="%s"' % tab, self.html)
             self.assertIn('id="tab-%s"' % tab, self.html)
             self.assertIn('data-tab-panel="%s"' % tab, self.html)
-        for tab, count in (("root", 3), ("ssh", 2), ("ha", 2)):
+        for tab, count in (("root", 3), ("ssh", 2), ("ha", 4)):
             for step in range(1, count + 1):
                 self.assertIn('id="step-card-%s-%d"' % (tab, step), self.html)
             self.assertNotIn('id="step-card-%s-%d"' % (tab, count + 1), self.html)
-        self.assertEqual(self.html.count('id="step-card-'), 7, "root 3 步 + SSH 2 步 + HA 2 步")
+        self.assertEqual(self.html.count('id="step-card-'), 9, "root 3 步 + SSH 2 步 + HA 4 步")
         for action in ("status", "dry_run", "run", "clean", "ha_keep", "ha_unkeep",
-                       "restore", "stage_only"):
+                       "ha_remote", "ha_unremote", "restore", "stage_only"):
             self.assertIn('data-action="%s"' % action, self.html)
         status_buttons = re.findall(
             r'<button[^>]*class="[^"]*\baction-btn\b[^"]*"[^>]*data-action="status"',
@@ -279,11 +281,20 @@ class StaticUiTests(unittest.TestCase):
             "清理 SSH 公钥并恢复 /root", "复制命令",
             "部署 / 更新 Home Assistant 保活", "挂载防错乱 + 小米 App 图标保活",
             "彻底卸载 Home Assistant 保活", "彻底清理保活服务、入口与 App 图标",
+            "开启远程访问（nginx 反代 + WebSocket）",
+            "开启 / 更新 Home Assistant 远程访问",
+            "443 反代 + WebSocket 透传，自动处理 HA 信任与卡片按钮",
+            "关闭远程访问", "关闭 Home Assistant 远程访问",
+            "还原 HA 配置并清理 nginx 反代与卡片按钮",
             "用完后请切到「SSH 与安全收尾」清理公钥并重启设备关闭 2323。",
         ):
             self.assertIn(text, self.html)
         for text in ("HyperWeb.bindSegmented", "minas-active-tab", "switchTab", "readActiveTab"):
             self.assertIn(text, self.js)
+        self.assertIn('ha_remote: "Home Assistant 远程访问开启"', self.js)
+        self.assertIn('ha_unremote: "Home Assistant 远程访问关闭"', self.js)
+        self.assertIn('ha_remote: 3', self.js)
+        self.assertIn('ha_unremote: 4', self.js)
 
     def test_global_check_button_shared_by_all_tabs(self):
         self.assertIn('id="btn-global-check"', self.html)
@@ -330,6 +341,7 @@ class StaticUiTests(unittest.TestCase):
         self.assertIn('id="ha-hint"', self.html)
         self.assertIn("需设备已开启 2323 端口（未开启请先到「root 权限与终端」提权）。", self.html)
         self.assertIn("最近体检显示 2323 端口已连通", self.js)
+        self.assertIn("或开启 / 关闭远程访问", self.js)
         self.assertIn("updateHaHint", self.js)
 
     def test_recovery_panel_collapsed_with_advanced_form(self):
@@ -489,7 +501,7 @@ class WebServerTests(unittest.TestCase):
 
         app = c06_02_server.WebApp(
             runner=runner or default_runner,
-            version="0.4.0",
+            version="0.5.0",
             baseline_loader=lambda: {"report": {"verdict": "未发现异常", "checks": []}, "diff": []},
             shell_launcher=shell_launcher or (lambda opts: {"launched": True, "opts": opts}),
             env_checker=env_checker,
@@ -522,6 +534,40 @@ class WebServerTests(unittest.TestCase):
         code, _, _ = _http_request(app.port, "GET", "/assets/../SKILL.md")
         self.assertEqual(code, 404)
 
+    def test_ha_remote_actions_are_dispatched_with_confirmation(self):
+        seen = []
+
+        def runner(action, options, ui):
+            ok = ui.ask("确认执行 HA 远程访问操作吗？", default=False)
+            seen.append((action, options.get("ha_port"), ok))
+            return 0 if ok else 3
+
+        app, _ = self._start_app(runner=runner)
+        hdrs = {"X-Minas-Token": app.token}
+        for action in ("ha_remote", "ha_unremote"):
+            code, _, _ = _http_request(app.port, "POST", "/api/run", headers=hdrs,
+                                       body={"action": action, "options": {"ha_port": 18123}})
+            self.assertEqual(code, 202, action)
+            deadline = time.time() + 3.0
+            pending = None
+            while time.time() < deadline:
+                pending = app.console.pending_confirm()
+                if pending:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(pending, action)
+            code_cf, _, _ = _http_request(
+                app.port, "POST", "/api/confirm", headers=hdrs,
+                body={"confirm_id": pending["confirm_id"], "accepted": True})
+            self.assertEqual(code_cf, 200, action)
+            deadline = time.time() + 3.0
+            while time.time() < deadline:
+                _, _, raw = _http_request(app.port, "GET", "/api/state", headers=hdrs)
+                if not json.loads(raw.decode("utf-8"))["running"]:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(seen, [("ha_remote", 18123, True), ("ha_unremote", 18123, True)])
+
     def test_state_run_confirm_and_shutdown(self):
         gate = threading.Event()
         recorded = []
@@ -539,7 +585,7 @@ class WebServerTests(unittest.TestCase):
         code, _, raw = _http_request(app.port, "GET", "/api/state", headers=hdrs)
         self.assertEqual(code, 200)
         state = json.loads(raw.decode("utf-8"))
-        self.assertEqual(state["version"], "0.4.0")
+        self.assertEqual(state["version"], "0.5.0")
         self.assertFalse(state["running"])
         self.assertIsNone(state.get("env_check"))
 
@@ -692,6 +738,22 @@ class EnvCheckTests(unittest.TestCase):
             result = minas_main._webui_env_check("C:/nowhere")
         self.assertFalse(result["ready"])
         self.assertEqual(result["count"], 0)
+
+
+class GuiArgsTests(unittest.TestCase):
+    """main 把控制台的 HA 远程访问动作映射成独立任务参数。"""
+
+    def test_ha_remote_actions_map_to_task_flags(self):
+        base = minas_main.parse_args(["--gui"])
+        for action, flag in (("ha_remote", "ha_remote"), ("ha_unremote", "ha_unremote")):
+            with self.subTest(action=action):
+                task = minas_main._build_gui_args(base, action,
+                                                  {"ha_port": "18123", "pool": "pool1"})
+                self.assertIs(getattr(task, flag), True)
+                self.assertIs(task.ha_keep, False)
+                self.assertIs(task.ha_unkeep, False)
+                self.assertEqual(task.ha_port, 18123)
+                self.assertEqual(task.pool, "pool1")
 
 
 if __name__ == "__main__":
