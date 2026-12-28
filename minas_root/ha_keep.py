@@ -199,6 +199,9 @@ ICON_KEEP = os.path.join(KEEP_DIR, "homeassistant.icon")
 ICON_URL = "http://127.0.0.1:%d/static/icons/favicon-192x192.png" % HA_PORT
 ICON_ATTEMPTS = 6
 ICON_RETRY_SECONDS = 3
+# 开机事件触发时 FUSE 挂载可能晚于服务启动：短间隔等待 CONFIG_PATH 出现，最多 60 秒。
+BOOT_WAIT_SECONDS = 60
+BOOT_WAIT_INTERVAL = 3
 # 小米 NAS 的 systemd 默认 PATH 不含 /data/docker，必须优先用设备绝对路径；
 # 离线单测或其它环境没有该文件时回退 PATH 查找，保持原有替身可注入。
 DOCKER_BIN = ("/data/docker/docker" if os.path.isfile("/data/docker/docker")
@@ -250,13 +253,49 @@ def config_mount_type():
     return out if code == 0 else None
 
 
+def host_config_inode():
+    st = os.stat(CONFIG_PATH)
+    return "%d:%d" % (st.st_dev, st.st_ino)
+
+
+def container_config_inode():
+    code, out = _run(
+        [DOCKER_BIN, "exec", CONTAINER, "stat", "-c", "%d:%i",
+         "/config/configuration.yaml"], timeout=30)
+    if code != 0:
+        return None
+    lines = out.strip().splitlines()
+    return lines[0].strip() if lines else None
+
+
+def wait_config():
+    deadline = time.monotonic() + BOOT_WAIT_SECONDS
+    while not os.path.isfile(CONFIG_PATH):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(BOOT_WAIT_INTERVAL)
+    return True
+
+
 def repair_mount():
     result = {"config": os.path.isfile(CONFIG_PATH), "mount": None,
               "restarted": False, "error": None}
     if not result["config"]:
         return result
     result["mount"] = config_mount_type()
-    if result["mount"] == "tmpfs":
+    stale = result["mount"] == "tmpfs"
+    # FUSE 未挂载前启动的容器，Mounts.Type 仍是 bind，但 /config 指向空目录或
+    # tmpfs；比对宿主与容器内 configuration.yaml 的 dev:ino 识别这种错挂。
+    if not stale and result["mount"] == "bind":
+        try:
+            host_inode = host_config_inode()
+        except OSError as exc:
+            result["error"] = "stat config: %s" % exc
+            return result
+        if container_config_inode() != host_inode:
+            result["mount"] = "stale-bind"
+            stale = True
+    if stale:
         code, out = _run([DOCKER_BIN, "restart", CONTAINER], timeout=180)
         result["restarted"] = code == 0
         if code != 0:
@@ -419,6 +458,8 @@ def main(argv):
         except (OSError, ValueError) as exc:
             print("HA-KEEP uninstall error: %s" % exc, file=sys.stderr, flush=True)
             return 1
+    if "--boot" in argv and not os.path.isfile(CONFIG_PATH):
+        wait_config()
     return patrol()
 
 
@@ -428,12 +469,15 @@ if __name__ == "__main__":
 
 _SERVICE = r'''[Unit]
 Description=Home Assistant mount and App entry keepalive
-After=local-fs.target docker.service
+After=local-fs.target docker.service nas-__POOL__.mount
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /data/ha-keep/ensure.py
+ExecStart=/usr/bin/python3 /data/ha-keep/ensure.py --boot
 TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target nas-__POOL__.mount
 '''
 
 _TIMER = r'''[Unit]
@@ -517,6 +561,7 @@ def install_commands(uid, host, pool="pool0", ha_port=DEFAULT_HA_PORT):
         "rm -f /tmp/hakeep.b64",
         "systemctl daemon-reload",
         "systemctl enable --now %s" % TIMER_NAME,
+        "systemctl enable %s" % SERVICE_NAME,
         "systemctl start %s" % SERVICE_NAME,
     ]
     return commands

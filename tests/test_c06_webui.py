@@ -501,7 +501,7 @@ class WebServerTests(unittest.TestCase):
 
         app = c06_02_server.WebApp(
             runner=runner or default_runner,
-            version="0.5.1",
+            version="0.5.2",
             baseline_loader=lambda: {"report": {"verdict": "未发现异常", "checks": []}, "diff": []},
             shell_launcher=shell_launcher or (lambda opts: {"launched": True, "opts": opts}),
             env_checker=env_checker,
@@ -585,7 +585,7 @@ class WebServerTests(unittest.TestCase):
         code, _, raw = _http_request(app.port, "GET", "/api/state", headers=hdrs)
         self.assertEqual(code, 200)
         state = json.loads(raw.decode("utf-8"))
-        self.assertEqual(state["version"], "0.5.1")
+        self.assertEqual(state["version"], "0.5.2")
         self.assertFalse(state["running"])
         self.assertIsNone(state.get("env_check"))
 
@@ -754,6 +754,50 @@ class GuiArgsTests(unittest.TestCase):
                 self.assertIs(task.ha_unkeep, False)
                 self.assertEqual(task.ha_port, 18123)
                 self.assertEqual(task.pool, "pool1")
+
+
+class ShellLauncherTests(unittest.TestCase):
+    """Windows 独立终端拉起：pythonw 切回 python、含空格路径引号与失败保窗。"""
+
+    def test_console_python_resolves_sibling_from_pythonw(self):
+        with tempfile.TemporaryDirectory() as td:
+            pyw = Path(td) / "pythonw.exe"
+            py = Path(td) / "python.exe"
+            pyw.write_bytes(b"")
+            py.write_bytes(b"")
+            with mock.patch.object(c06_02_server.os, "name", "nt"):
+                self.assertEqual(c06_02_server._console_python_executable(str(pyw)), str(py))
+                self.assertEqual(c06_02_server._console_python_executable(str(py)), str(py))
+
+    def test_console_python_falls_back_to_which_when_sibling_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            pyw = Path(td) / "pythonw.exe"
+            pyw.write_bytes(b"")
+            with mock.patch.object(c06_02_server.os, "name", "nt"), \
+                    mock.patch.object(c06_02_server.shutil, "which", return_value="C:/Py/python.exe"):
+                self.assertEqual(c06_02_server._console_python_executable(str(pyw)), "C:/Py/python.exe")
+
+    def test_windows_launcher_uses_new_console_and_pauses_on_error(self):
+        py_cmd = [
+            "C:\\Program Files\\Python314\\python.exe",
+            "-X", "utf8",
+            "C:\\01 Projects\\04 minas-root-oneshot\\main.py",
+            "--shell", "--shell-port", "2323", "--host", "192.168.1.100",
+        ]
+        with mock.patch.object(c06_02_server.os, "name", "nt"), \
+                mock.patch.object(c06_02_server, "_build_shell_python_cmd", return_value=py_cmd), \
+                mock.patch.object(c06_02_server.subprocess, "Popen") as popen_mock:
+            res = c06_02_server.default_shell_launcher({"host": "192.168.1.100", "shell_port": 2323})
+        self.assertEqual(res, {"launched": True, "host": "192.168.1.100", "shell_port": 2323})
+        popen_mock.assert_called_once()
+        cmdline = popen_mock.call_args.args[0]
+        self.assertIsInstance(cmdline, str)
+        self.assertIn('/s /c "chcp 65001 >nul & title minas-root 2323 & ', cmdline)
+        self.assertIn('"C:\\Program Files\\Python314\\python.exe"', cmdline)
+        self.assertIn('"C:\\01 Projects\\04 minas-root-oneshot\\main.py"', cmdline)
+        self.assertIn("if errorlevel 1 (echo. & pause)", cmdline)
+        expected_flags = getattr(c06_02_server.subprocess, "CREATE_NEW_CONSOLE", 0)
+        self.assertEqual(popen_mock.call_args.kwargs.get("creationflags"), expected_flags)
 
 
 if __name__ == "__main__":

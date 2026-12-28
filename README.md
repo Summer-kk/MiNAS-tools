@@ -7,7 +7,7 @@
 AI Agent 协助部署（主模式） · HyperWeb 本地可视化控制台 · 安全体检 · 临时 root 终端 · Home Assistant 保活与远程访问
 
 [![CI](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Summer-kk/MiNAS-tools/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v0.5.1-0D6EFF?style=flat-square)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v0.5.2-0D6EFF?style=flat-square)](pyproject.toml)
 [![Python](https://img.shields.io/badge/Python-3.9%E2%80%933.14-3776AB?style=flat-square)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-2E7D32?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-4B5563?style=flat-square)](LICENSE)
@@ -68,8 +68,6 @@ python -m minas_root --gui
 ```
 
 打开后确认顶部状态条显示**「桌面端证书就绪」**，点击右侧**「立即体检」**（纯只读），再按左侧 **root 权限与终端 / SSH 与安全收尾 / Home Assistant 保活与远程** 三标签与「下一步推荐」主按钮完成操作即可。
-
-![MiNAS-tools 本地可视化控制台（无真实设备数据演示态）](docs/preview.png)
 
 ## 核心功能
 

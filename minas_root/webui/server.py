@@ -11,6 +11,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,7 +50,47 @@ ACTION_LABELS = {
 }
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_CMD_META_CHARS = set(" \t&|<>()^%")
 MAX_JSON_BODY = 65536
+
+
+def _console_python_executable(executable=None):
+    """Windows 下把 pythonw/pyw 解析回对应的控制台 python/py，避免拉起无控制台子进程闪退。"""
+    exe_str = executable or sys.executable
+    if os.name != "nt" or not exe_str:
+        return exe_str
+    exe = Path(exe_str)
+    lower = exe.name.lower()
+    if lower.startswith("pythonw"):
+        candidate = exe.with_name("python" + exe.name[7:])
+        if candidate.is_file():
+            return str(candidate)
+        return shutil.which("python") or shutil.which("py") or exe_str
+    if lower == "pyw.exe":
+        candidate = exe.with_name("py.exe")
+        if candidate.is_file():
+            return str(candidate)
+        return shutil.which("py") or shutil.which("python") or exe_str
+    return exe_str
+
+
+def _quote_cmd_arg(arg):
+    """为 cmd.exe /s /c 子命令安全引用单个参数。"""
+    text = str(arg)
+    if not text or any(ch in _CMD_META_CHARS for ch in text):
+        return '"%s"' % text.replace('"', '\\"')
+    return text
+
+
+def _build_windows_shell_cmdline(py_cmd, comspec=None):
+    """构造 Windows 独立终端命令行：UTF-8 + 标题 + 仅在非 0 退出时暂停以便排障。"""
+    cmd_exe = comspec or os.environ.get("ComSpec") or "cmd.exe"
+    quoted_py = " ".join(_quote_cmd_arg(part) for part in py_cmd)
+    inner = (
+        "chcp 65001 >nul & title minas-root 2323 & %s & if errorlevel 1 (echo. & pause)"
+        % quoted_py
+    )
+    return '%s /s /c "%s"' % (_quote_cmd_arg(cmd_exe), inner)
 
 
 def _validate_shell_options(options):
@@ -72,15 +113,16 @@ def _validate_shell_options(options):
 
 def _build_shell_python_cmd(host, port):
     """构造拉起 --shell 的 Python 命令（兼容源码、minas-root.pyz 与 python -m minas_root）。"""
+    exe = _console_python_executable()
     argv0 = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
     if argv0 and argv0.is_file() and argv0.suffix.lower() == ".pyz":
-        base = [sys.executable, "-X", "utf8", str(argv0)]
+        base = [exe, "-X", "utf8", str(argv0)]
     elif __package__ and __package__.startswith("minas_root"):
-        base = [sys.executable, "-X", "utf8", "-m", "minas_root"]
+        base = [exe, "-X", "utf8", "-m", "minas_root"]
     elif argv0 and argv0.is_file() and argv0.name == "main.py":
-        base = [sys.executable, "-X", "utf8", str(argv0)]
+        base = [exe, "-X", "utf8", str(argv0)]
     else:
-        base = [sys.executable, "-X", "utf8", "-m", "minas_root"]
+        base = [exe, "-X", "utf8", "-m", "minas_root"]
     cmd = base + ["--shell", "--shell-port", str(port)]
     if host:
         cmd.extend(["--host", host])
@@ -92,9 +134,10 @@ def default_shell_launcher(options):
     host, port = _validate_shell_options(options)
     py_cmd = _build_shell_python_cmd(host, port)
     if os.name == "nt":
-        # Windows 用 cmd /c start 拉起独立终端窗口，第一个引号参数为窗口标题
-        full_cmd = ["cmd", "/c", "start", "minas-root 2323"] + py_cmd
-        subprocess.Popen(full_cmd)
+        # Windows 用 CREATE_NEW_CONSOLE 直接拉起单个新控制台，避免 pythonw + cmd /c start 闪窗
+        cmdline = _build_windows_shell_cmdline(py_cmd)
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        subprocess.Popen(cmdline, creationflags=flags)
     else:
         subprocess.Popen(py_cmd)
     return {"launched": True, "host": host, "shell_port": port}
@@ -108,7 +151,7 @@ class _ThreadedServer(ThreadingHTTPServer):
 class WebApp:
     """本地控制台服务封装。"""
 
-    def __init__(self, runner, version="0.5.1", baseline_loader=None,
+    def __init__(self, runner, version="0.5.2", baseline_loader=None,
                  shell_launcher=None, console=None, token=None,
                  env_checker=None, idle_shutdown_sec=0.0, sse_ping_sec=15.0):
         self.runner = runner

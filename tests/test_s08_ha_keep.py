@@ -146,6 +146,8 @@ class RenderTests(unittest.TestCase):
         source = self.assets["ensure.py"]
         compile(source, "ensure.py", "exec")
         for needle in ("urllib.request", "--uninstall", "tmpfs", "os.replace",
+                       "stale-bind", "--boot", "BOOT_WAIT_SECONDS",
+                       "stat\", \"-c\", \"%d:%i\"",
                        "ICON_URL = \"http://127.0.0.1:%d/static/icons/favicon-192x192.png\""
                        " % HA_PORT", "HA_PORT = %d" % PORT):
             self.assertIn(needle, source)
@@ -159,7 +161,11 @@ class RenderTests(unittest.TestCase):
         service = self.assets["ha-keep.service"]
         timer = self.assets["ha-keep.timer"]
         self.assertIn("Type=oneshot", service)
-        self.assertIn("ExecStart=/usr/bin/python3 /data/ha-keep/ensure.py", service)
+        self.assertIn("ExecStart=/usr/bin/python3 /data/ha-keep/ensure.py --boot", service)
+        self.assertIn("After=local-fs.target docker.service nas-%s.mount" % POOL, service)
+        self.assertIn("[Install]", service)
+        self.assertIn("WantedBy=multi-user.target nas-%s.mount" % POOL, service)
+        self.assertNotIn("__POOL__", service)
         self.assertIn("OnBootSec=45s", timer)
         self.assertIn("OnUnitActiveSec=5min", timer)
         self.assertIn("Unit=ha-keep.service", timer)
@@ -231,34 +237,114 @@ class EnsureScriptTests(unittest.TestCase):
             self.assertEqual(sorted(data), ["baidupan"])
             self.assertEqual(self.ns["uninstall"](), "absent")
 
-    def test_repair_mount_restarts_only_when_config_on_tmpfs(self):
-        with Isolation() as tmp:
-            config = tmp / "configuration.yaml"
-            config.write_text("homeassistant:\n", encoding="utf-8")
-            calls = []
+    def _mount_env(self, tmp):
+        config = tmp / "configuration.yaml"
+        config.write_text("homeassistant:\n", encoding="utf-8")
+        self.ns["CONFIG_PATH"] = str(config)
+        self.ns["DOCKER_BIN"] = "/data/docker/docker"
+        st = os.stat(config)
+        return config, "%d:%d" % (st.st_dev, st.st_ino)
 
-            def fake_run(args, timeout=120):
-                calls.append(args)
+    @staticmethod
+    def _fake_docker(container_out, calls, container_code=0):
+        def fake_run(args, timeout=120):
+            calls.append(list(args))
+            if args[1:3] == ["exec", "homeassistant"]:
+                return container_code, container_out
+            if args[1:3] == ["restart", "homeassistant"]:
                 return 0, ""
+            return 1, "unexpected: %r" % (args,)
+        return fake_run
 
-            self.ns["CONFIG_PATH"] = str(config)
-            self.ns["DOCKER_BIN"] = "/data/docker/docker"
-            self.ns["_run"] = fake_run
-            self.ns["config_mount_type"] = lambda: "tmpfs"
-            result = self.ns["repair_mount"]()
-            self.assertTrue(result["restarted"])
-            self.assertEqual(calls, [["/data/docker/docker", "restart", "homeassistant"]])
-
-            calls.clear()
+    def test_repair_mount_bind_same_inode_does_not_restart(self):
+        with Isolation() as tmp:
+            _, inode = self._mount_env(tmp)
+            calls = []
+            self.ns["_run"] = self._fake_docker(inode, calls)
             self.ns["config_mount_type"] = lambda: "bind"
             result = self.ns["repair_mount"]()
             self.assertFalse(result["restarted"])
-            self.assertEqual(calls, [])
+            self.assertEqual(result["mount"], "bind")
+            self.assertIsNone(result["error"])
+            self.assertEqual(calls, [["/data/docker/docker", "exec", "homeassistant",
+                                      "stat", "-c", "%d:%i",
+                                      "/config/configuration.yaml"]])
 
+    def test_repair_mount_bind_mismatch_or_missing_file_marks_stale_and_restarts(self):
+        for label in ("mismatch", "missing", "empty"):
+            with self.subTest(label=label), Isolation() as tmp:
+                _, inode = self._mount_env(tmp)
+                if label == "mismatch":
+                    code, out = 0, inode + "0"
+                elif label == "missing":
+                    code = 1
+                    out = ("stat: cannot statx '/config/configuration.yaml': "
+                           "No such file or directory")
+                else:
+                    code, out = 0, ""
+                calls = []
+                self.ns["_run"] = self._fake_docker(out, calls, code)
+                self.ns["config_mount_type"] = lambda: "bind"
+                result = self.ns["repair_mount"]()
+                self.assertTrue(result["restarted"])
+                self.assertEqual(result["mount"], "stale-bind")
+                self.assertIsNone(result["error"])
+                self.assertEqual(calls[0][1:4], ["exec", "homeassistant", "stat"])
+                self.assertEqual(calls[-1],
+                                 ["/data/docker/docker", "restart", "homeassistant"])
+
+    def test_repair_mount_tmpfs_still_restarts(self):
+        with Isolation() as tmp:
+            config, _ = self._mount_env(tmp)
+            calls = []
+            self.ns["_run"] = self._fake_docker("", calls)
+            self.ns["config_mount_type"] = lambda: "tmpfs"
+            result = self.ns["repair_mount"]()
+            self.assertTrue(result["restarted"])
+            self.assertEqual(result["mount"], "tmpfs")
+            self.assertEqual(calls, [["/data/docker/docker", "restart", "homeassistant"]])
+
+            # 本机没有待检配置时不执行任何 docker 命令
             config.unlink()
+            calls.clear()
             result = self.ns["repair_mount"]()
             self.assertFalse(result["config"])
             self.assertIsNone(result["mount"])
+            self.assertFalse(result["restarted"])
+            self.assertEqual(calls, [])
+
+    def test_wait_config_polls_until_file_appears(self):
+        with Isolation() as tmp:
+            config = tmp / "configuration.yaml"
+            self.ns["CONFIG_PATH"] = str(config)
+            sleeps = []
+
+            def fake_sleep(seconds):
+                sleeps.append(seconds)
+                config.write_text("homeassistant:\n", encoding="utf-8")
+
+            with mock.patch.object(self.ns["time"], "sleep", side_effect=fake_sleep):
+                self.assertTrue(self.ns["wait_config"]())
+            self.assertEqual(sleeps, [self.ns["BOOT_WAIT_INTERVAL"]])
+            self.assertTrue(self.ns["wait_config"]())
+
+    def test_wait_config_times_out_without_sleeping(self):
+        with Isolation() as tmp:
+            self.ns["CONFIG_PATH"] = str(tmp / "missing.yaml")
+            self.ns["BOOT_WAIT_SECONDS"] = 0
+            with mock.patch.object(self.ns["time"], "sleep") as sleep:
+                self.assertFalse(self.ns["wait_config"]())
+            sleep.assert_not_called()
+
+    def test_main_waits_for_config_only_with_boot_flag(self):
+        with Isolation() as tmp:
+            self.ns["CONFIG_PATH"] = str(tmp / "missing.yaml")
+            self.ns["wait_config"] = mock.Mock(return_value=False)
+            self.ns["patrol"] = mock.Mock(return_value=0)
+            self.assertEqual(self.ns["main"]([]), 0)
+            self.ns["wait_config"].assert_not_called()
+            self.assertEqual(self.ns["main"](["--boot"]), 0)
+            self.ns["wait_config"].assert_called_once_with()
 
     def test_config_mount_type_uses_docker_bin(self):
         calls = []
@@ -405,10 +491,11 @@ class CommandTests(unittest.TestCase):
         self.assertIn("chmod 755 /data/ha-keep/ensure.py", self.commands)
         self.assertIn("cp /data/ha-keep/ha-keep.service /etc/systemd/system/ha-keep.service",
                       self.commands)
-        self.assertEqual(self.commands[-4:], [
+        self.assertEqual(self.commands[-5:], [
             "rm -f /tmp/hakeep.b64",
             "systemctl daemon-reload",
             "systemctl enable --now ha-keep.timer",
+            "systemctl enable ha-keep.service",
             "systemctl start ha-keep.service",
         ])
         self.assertIn("chmod 755 /data/ha-keep/homeassistant.cgi", joined)

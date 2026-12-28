@@ -40,7 +40,7 @@ from minas_root.status import collect as s07_01_collect, report as s07_02_report
 from minas_root import ha_keep as s08_01_keep
 from minas_root import ha_remote as s09_01_remote
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 RESULTS = ROOT / "runs" / "s01_discover" / "results" / "s01_summary.json"
 STATUS_BASELINE = ROOT / "runs" / "s07_status" / "results" / "status.json"
 

@@ -264,8 +264,8 @@ python -m minas_root --ha-remote --host <NAS_IP> --ha-port 8123   # 可选：443
 ### 1. 保活与 App 入口（`--ha-keep`）
 
 - 在小米 App 中新增 Home Assistant 卡片/图标；卡片页的「打开 Home Assistant」指向 `http://<NAS_IP>:8123/`（局域网），状态点来自 `/data/ha-keep/status.json`。
-- 安装 `ha-keep.service` + `ha-keep.timer`（开机 45 秒触发 + 每 5 分钟巡检）：
-  - Docker 启动早于 `nas-pool0.mount`，NAS 重启后容器 `/config` 可能挂到 tmpfs 空目录；巡检发现配置本在数据盘而 `/config` 挂载为 tmpfs 时，会自动 `docker restart homeassistant`。
+- 安装 `ha-keep.service` + `ha-keep.timer`（随 `nas-pool0.mount` 挂载事件开机自动触发 + 每 5 分钟定时兜底）：
+  - Docker 启动早于 `nas-pool0.mount` 时，容器 `/config` 虽在 `docker inspect` 中仍显示 `bind`，但实际错绑到了 FUSE 挂载前的空目录（`stale-bind`）；巡检通过比对宿主 `configuration.yaml` 与容器内 `/config/configuration.yaml` 的 `dev:ino`（同时兼容 `tmpfs` 判定），发现不一致或缺失即自动 `docker restart homeassistant` 恢复真配置。
   - 小米插件服务会按云端清单对账 `u<UID>.list`，清除非白名单入口；巡检会从 `/data/ha-keep/` 补回 UI、软链接、图标与清单条目。
 - 源资产独立放在 `/data/ha-keep/`，不受小米插件对账影响；卸载用 `python -m minas_root --ha-unkeep --host <NAS_IP>`。
 
@@ -358,6 +358,7 @@ NAS 系统无改动；镜像可用 `/data/docker/docker rmi ghcr.io/home-assista
 | 局域网访问 9302 失败 | dockerctl 只绑 `127.0.0.1` | 经 Nginx 路径或本机访问 |
 | `database is locked` | 配置目录在 FUSE 上 | 把 `ha-config` 临时迁回 `/data`（会占用系统分区空间） |
 | 容器重启后消失 | `restart` 策略未生效或 Docker 未自启 | 检查 `docker inspect` 的 `RestartPolicy` |
-| 重启后 HA 配置变空/进入初次引导 | Docker 早于 `nas-pool0.mount` 启动，`/config` 挂到 tmpfs | 确认已部署 `--ha-keep`；手动可 `docker restart homeassistant` |
+| 重启后 HA 配置变空/进入初次引导 | Docker 早于 `nas-pool0.mount` 启动，`/config` 错绑到挂载前空目录（`stale-bind`） | 确认已部署新版 `--ha-keep`（按 `dev:ino` 判错挂并绑定 `nas-pool0.mount` 触发）；手动可 `docker restart homeassistant` |
+| `xiaomi_home` 日志每 13 秒报 `on mips request timeout` / `master/proxy/getDevList` | 内置中枢（`miot_central`）本地 `proxy_service` 僵死，或与 HA 同时开机抢跑（官方要求内置中枢软件 ≥ `0.8.0`） | 在小米 App 重启 NAS 恢复中枢（等 HA 起来 2 分钟后必要时重载 `Xiaomi Home`）；若仍持续超时则将集成控制模式切到云端 |
 | App 卡片或图标消失 | 小米插件服务对账清除了非白名单入口 | 等 `ha-keep.timer` 下次巡检，或执行 `systemctl start ha-keep.service` |
 | 8123 暂时连不上 | 容器正在重启 | 等约 1 分钟；`/data/docker/docker logs homeassistant` 查看日志 |
