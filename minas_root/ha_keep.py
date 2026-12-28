@@ -199,6 +199,10 @@ ICON_KEEP = os.path.join(KEEP_DIR, "homeassistant.icon")
 ICON_URL = "http://127.0.0.1:%d/static/icons/favicon-192x192.png" % HA_PORT
 ICON_ATTEMPTS = 6
 ICON_RETRY_SECONDS = 3
+# 小米 NAS 的 systemd 默认 PATH 不含 /data/docker，必须优先用设备绝对路径；
+# 离线单测或其它环境没有该文件时回退 PATH 查找，保持原有替身可注入。
+DOCKER_BIN = ("/data/docker/docker" if os.path.isfile("/data/docker/docker")
+              else (shutil.which("docker") or "docker"))
 CONFIG_PATH = "/nas/%s/u%s/ha-config/configuration.yaml" % (POOL, UID)
 UI_DIR = "/home/u%s/plugin/homeassistant/src/ui" % UID
 WWW_LINK = "/data/plugin/www/u%s/homeassistant" % UID
@@ -240,7 +244,7 @@ def _run(args, timeout=120):
 
 def config_mount_type():
     code, out = _run(
-        ["docker", "inspect", "--format",
+        [DOCKER_BIN, "inspect", "--format",
          '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Type}}{{end}}{{end}}',
          CONTAINER], timeout=30)
     return out if code == 0 else None
@@ -253,7 +257,7 @@ def repair_mount():
         return result
     result["mount"] = config_mount_type()
     if result["mount"] == "tmpfs":
-        code, out = _run(["docker", "restart", CONTAINER], timeout=180)
+        code, out = _run([DOCKER_BIN, "restart", CONTAINER], timeout=180)
         result["restarted"] = code == 0
         if code != 0:
             result["error"] = "restart: %s" % out

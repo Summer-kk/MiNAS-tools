@@ -501,7 +501,7 @@ class WebServerTests(unittest.TestCase):
 
         app = c06_02_server.WebApp(
             runner=runner or default_runner,
-            version="0.5.0",
+            version="0.5.1",
             baseline_loader=lambda: {"report": {"verdict": "未发现异常", "checks": []}, "diff": []},
             shell_launcher=shell_launcher or (lambda opts: {"launched": True, "opts": opts}),
             env_checker=env_checker,
@@ -585,7 +585,7 @@ class WebServerTests(unittest.TestCase):
         code, _, raw = _http_request(app.port, "GET", "/api/state", headers=hdrs)
         self.assertEqual(code, 200)
         state = json.loads(raw.decode("utf-8"))
-        self.assertEqual(state["version"], "0.5.0")
+        self.assertEqual(state["version"], "0.5.1")
         self.assertFalse(state["running"])
         self.assertIsNone(state.get("env_check"))
 

@@ -108,7 +108,7 @@ class _ThreadedServer(ThreadingHTTPServer):
 class WebApp:
     """本地控制台服务封装。"""
 
-    def __init__(self, runner, version="0.5.0", baseline_loader=None,
+    def __init__(self, runner, version="0.5.1", baseline_loader=None,
                  shell_launcher=None, console=None, token=None,
                  env_checker=None, idle_shutdown_sec=0.0, sse_ping_sec=15.0):
         self.runner = runner

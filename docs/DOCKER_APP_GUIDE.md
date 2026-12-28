@@ -1,85 +1,92 @@
-# 小米 NAS 安装 Docker 应用并接入 App 入口指南
+# 小米 NAS 安装 Docker 应用与接入 App 入口指南
 
-> 适用设备：小米智能存储 RP05（`aarch64` / Yocto 定制 Linux，固件自带 `Docker 20.10.17`）。
-> 本文覆盖「连接设备 → 只读体检 → 部署容器（Portainer CE / Dockge）→ 接入小米 App 入口与定时保活 → 验收 → 彻底卸载」。6 份保活资产不在本文复贴源码，契约见第四节，模板以项目源码为准。
+> 适用设备：小米智能存储 RP05（`aarch64` / Yocto 定制 Linux，实测固件 `1.0.10.499`，内置 `Docker 20.10.17`）。
+> 本文档已通过多轮实机复现验收，覆盖：**连接与体检 → 镜像源自动加速 → 通过 Dockge 堆栈部署应用 → 统一 `app-keep` 接入小米 App 入口与保活 → 验收 → 卸载**。
 
 ---
 
 ## 一、设备环境特点与红线
 
-1. **架构与系统**：`aarch64`（ARM64）嵌入式 Yocto Linux，无 `apt/yum`；根分区 `/` 只读满载（约 306 MB），**不要把面板类软件装到宿主机**（如 1Panel），统一容器化部署。
-2. **Docker 绝对路径**：默认 `PATH` 不含 Docker 目录，命令必须写 **`/data/docker/docker`**；Docker 根目录 `/data/docker_data`，Socket `/var/run/docker.sock`。
-3. **Python 路径**：设备内置 `/usr/bin/python3`，保活脚本与 CGI 均依赖它。
-4. **存储分区**：
-   - `/data`：剩余空间约数 GB，只放轻量配置与保活脚本（如 `/data/portainer`、`/data/dockge`、`/data/<app>-keep`）。
-   - `/nas/pool0/...`：大容量数据盘，Compose stacks、影音、下载、图库等大体积数据**必须挂到这里**。
-5. **核心容器禁动**：`miot_central` 为小米 NAS 核心容器，**禁止停止、修改或删除**。
-6. **插件对账机制**：小米插件服务会按云端清单同步 `/data/plugin/u<UID>.list`，可能清除非白名单条目与软链；因此源资产独立存放在 `/data/<app>-keep/`，由 `systemd timer` 定时巡检自愈。
+1. **架构与系统**：`aarch64`（ARM64）嵌入式 Yocto Linux，无 `apt/yum`，根分区 `/` 为只读满载（约 306 MB），**不要往宿主机装面板类软件**（如 1Panel），统一容器化部署。
+2. **绝对路径约定**：
+   - Docker 二进制：**`/data/docker/docker`**（默认 `PATH` 与 systemd 环境下均无裸 `docker`）；Docker 根目录 `/data/docker_data`；Socket `/var/run/docker.sock`。
+   - Python：`/usr/bin/python3`。
+3. **存储分区选择**：
+   - `/data`：剩余空间约数 GB，仅放轻量配置、工具脚本与保活资产（如 `/data/bin`、`/data/dockge`、`/data/app-keep`）。
+   - `/nas/pool0/...`：大容量数据盘，Compose 堆栈与业务数据（`/nas/pool0/dockge/stacks/<app>/`）**务必放这里**。
+4. **最小权限与核心禁动**：
+   - `miot_central` 为小米 NAS 核心容器，**禁止停止、修改或删除**。
+   - 非容器管理类应用（如导航页、监控、笔记等）默认**不要挂载** `/var/run/docker.sock`，防止越权影响核心容器。
+5. **官方 12 小时对账机制**：小米系统每日 **11:05 / 23:05** 运行 `plugincenter update`，会把非官方插件从 `/data/plugin/u<UID>.list` 移除。统一保活 `app-keep.timer` 每 5 分钟巡检一次，会在 5 分钟内自动补回；验收时避开 11:05 / 23:05 对账瞬间即可。
 
 ---
 
 ## 二、步骤 1：连接设备与前置只读体检
 
-### 1. 连接 2323 root shell
+### 1. 发现 NAS IP 并连 2323 root shell
 
-- **方式 A（推荐）**：用本项目内置终端进入 root shell（写设备前二次确认；提权流程结束自动还原官方插件目录）：
+- **开发仓交互终端**：`python -m minas_root --shell`（公开仓 / 单文件包为 `python -m minas_root --shell`）。
+- **脚本自动化连接**：从本机 `arp -a` 取私有 IPv4，探测开放 `2323` 端口的设备，用标准 TCP socket 发送命令并以标记行截断读取（经 PTY 传大文件统一采用 **200 字符分块 `base64`** 写入 `/tmp/<APP_ID>-keep.b64` 再解码，避免 4KB 截断与并发撞名）。
 
-```powershell
-python -m minas_root --host <NAS_IP>          # 一键获取 root，结束自动还原官方插件目录
-python -m minas_root --shell --host <NAS_IP>  # 进入已开启的 2323 root 交互终端
-```
-
-- **方式 B（已有连接）**：`2323` 是已开启的 socat 裸 root shell，无鉴权、连上即 root；已有可用连接（如 `nc <NAS_IP> 2323`）时直接执行本文 bash 代码块即可。`--shell` 内置同一连接，无需本机另装 nc。
-
-### 2. 前置只读体检
+### 2. 前置只读体检（端口 / 堆栈 / UID / SORT_ID 查重）
 
 ```bash
-# 1. 确认 Docker 版本与现有容器
+# 1. 检查 Docker、Dockge 与现有容器端口
 /data/docker/docker --version
 /data/docker/docker ps -a --format "{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}"
+/data/docker/docker exec dockge docker compose ls 2>/dev/null || echo NO_DOCKGE
 
-# 2. 确认磁盘剩余空间
+# 2. 检查磁盘剩余空间
 df -h / /data /nas/pool0
 
-# 3. 通用端口冲突检查（把 <PORT1>|<PORT2> 替换为拟用端口；已知 127.0.0.1:9000 被本机占用）
-PATH=/usr/sbin:/sbin:$PATH ss -ltn | grep -E ":(<PORT1>|<PORT2>)\b" || echo PORTS_FREE
+# 3. 通用端口查重（替换 <PORT>；注意 127.0.0.1:9000 被本机服务占用）
+PATH=/usr/sbin:/sbin:$PATH ss -ltn | grep -E ":(<PORT>)\b" || echo PORT_FREE
 
-# 4. 确认主账号 UID（多账号设备上可能有多个 u<UID>.list；优先选 /data/plugin/www/u<UID>/ 下软链最全、或已含 central/homeassistant 等管理员插件的那个）
+# 4. 确认主账号 UID（多账号设备优先选 /data/plugin/www/u<UID>/ 下软链最全、含 central/homeassistant 的那个）
 ls -la /data/plugin/u*.list /data/plugin/www/u*/
+
+# 5. 查看已占用的 sortid，避免新应用撞号
+/usr/bin/python3 -c "import json; d=json.load(open('/data/plugin/u<UID>.list')); print({k: v.get('frontend',{}).get('sortid') for k,v in d.items()})"
 ```
 
 ---
 
-## 三、步骤 2：部署 Docker 容器
+## 三、步骤 2：镜像源自动测活与加速切换（NAS 端）
 
-### 实例 A：Portainer CE（全能容器管理）
+> Docker 拉取镜像走的是 **小米 NAS 自身网络**，与电脑端是否开代理无关。
+
+设备已部署 `/data/bin/smart-pull` 自动测活与加速工具（同时绕过了小米只读脚本 `/usr/sbin/dockerd_prepare.sh` 中 `json_add_array_string` 导致原生 `registry-mirrors` 恒为空的固件缺陷）：
+
+- **日常拉取任意镜像（支持 Docker Hub + `ghcr.io` 自动测速选源，失败自动降级直连）**：
+  ```bash
+  /data/bin/smart-pull <image>
+  # 例：/data/bin/smart-pull louislam/uptime-kuma:1
+  # 例：/data/bin/smart-pull ghcr.io/home-assistant/home-assistant:stable
+  ```
+  脚本会并发 3 秒 `/v2/` 探活选最快源拉取，校验镜像 ID 后自动 `docker tag` 还原为原镜像名并清理临时 tag，Dockge 与 `compose.yaml` 完全无感知。
+- **刷新 Docker 守护进程加速源（对 Dockge 网页点「更新」默认生效）**：
+  ```bash
+  /data/bin/smart-pull --refresh-daemon && systemctl restart docker
+  ```
+  自动复核可用源、备份并写入 `/etc/docker/daemon.json` 与 UCI `mi_docker.globals.registry_mirrors`，并通过零入侵 systemd drop-in（`/etc/systemd/system/docker.service.d/10-registry-mirrors.conf` + `/data/bin/docker-mirror-apply`）在 Docker 启动前注入运行时配置。
+- **验证加速源生效**：
+  ```bash
+  /data/docker/docker info --format '{{.RegistryConfig.Mirrors}}'
+  ```
+
+---
+
+## 四、步骤 3：通过 Dockge 堆栈部署新应用（标准推荐）
+
+> 宿主机没有独立 `docker compose` 二进制，通过 `dockge` 容器内置的 `docker compose`（v2）在 `/nas/pool0/dockge/stacks/<APP_ID>/` 下拉起，既自动落盘配置，又能被 Dockge 网页直接识别管理。
+
+### 1. 基础底座：Dockge 本体（若尚未安装）
+
+> Dockge 要求 `stacks` 目录在**容器内外路径完全一致**，并同步传入 `DOCKGE_STACKS_DIR`。
 
 ```bash
-mkdir -p /data/portainer
-/data/docker/docker pull portainer/portainer-ce:lts
-
-/data/docker/docker run -d \
-  -p 9001:9000 -p 9443:9443 \
-  --name portainer \
-  --restart=always \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v /data/portainer:/data \
-  portainer/portainer-ce:lts
-```
-
-- **首次初始化**：Portainer `2.45+` 需要启动日志中的 Setup Token（`/data/docker/docker logs portainer 2>&1 | grep -A3 "setup_token="`）；浏览器打开 `http://<NAS_IP>:9001`，在 **5 分钟内** 粘贴 `setup_token` 并创建管理员账号（超时只需 `/data/docker/docker restart portainer` 重置计时）。
-
-### 实例 B：Dockge（原生中文、轻量 Compose 编排）
-
-> **关键注意点**：Dockge 要求 `stacks` 目录在**容器内外路径完全一致**，且通过 `DOCKGE_STACKS_DIR` 传入，否则 Compose 相对路径与挂载会错位。
-
-```bash
-# 先确认 5001 端口空闲
-PATH=/usr/sbin:/sbin:$PATH ss -ltn | grep -E ":5001\b" || echo PORTS_FREE
-
-# 轻量配置放 /data/dockge，Compose stacks 放数据盘 /nas/pool0/dockge/stacks
 mkdir -p /data/dockge /nas/pool0/dockge/stacks
-/data/docker/docker pull louislam/dockge:1
+/data/bin/smart-pull louislam/dockge:1
 
 /data/docker/docker run -d \
   -p 5001:5001 \
@@ -92,118 +99,135 @@ mkdir -p /data/dockge /nas/pool0/dockge/stacks
   louislam/dockge:1
 ```
 
-- **首次初始化与检查**（容器刚启动时日志可能为空，等 3~5 秒再查）：`/data/docker/docker ps --filter name=^/dockge$`、`/data/docker/docker logs dockge 2>&1 | tail -n 20`；浏览器打开 `http://<NAS_IP>:5001`，页面自带简体中文，按提示创建管理员账号密码即可使用。
+### 2. 标准范式：通过 Dockge 堆栈安装任意新应用
+
+1. **创建堆栈目录与 `compose.yaml`**：`/nas/pool0/dockge/stacks/<APP_ID>/compose.yaml`（权限 `0644`）。
+
+   示例 1（Sun-Panel，端口 `3002`，最小权限仅挂配置）：
+   ```yaml
+   services:
+     sunpanel:
+       container_name: sunpanel
+       image: hslr/sun-panel:latest
+       restart: unless-stopped
+       ports:
+         - "3002:3002"
+       environment:
+         - TZ=Asia/Shanghai
+       volumes:
+         - /nas/pool0/dockge/stacks/sunpanel/conf:/app/conf
+   ```
+
+   示例 2（Uptime Kuma，端口 `3001`）：
+   ```yaml
+   services:
+     uptimekuma:
+       container_name: uptimekuma
+       image: louislam/uptime-kuma:1
+       restart: unless-stopped
+       ports:
+         - "3001:3001"
+       environment:
+         - TZ=Asia/Shanghai
+       volumes:
+         - /nas/pool0/dockge/stacks/uptimekuma/data:/app/data
+   ```
+
+2. **加速拉取镜像并经 Dockge 拉起**：
+   ```bash
+   /data/bin/smart-pull <IMAGE>
+   /data/docker/docker exec dockge docker compose -f /nas/pool0/dockge/stacks/<APP_ID>/compose.yaml up -d --no-build
+   ```
+
+3. **确认堆栈与页面就绪**（容器刚启动 1~3 秒日志可能为空，稍等几秒再查）：
+   ```bash
+   /data/docker/docker ps --filter name=^/<CONTAINER_NAME>$
+   /data/docker/docker exec dockge docker compose ls
+   # 页面可达验收（务必带 Accept: text/html，否则如 Sun-Panel v2 会对 Accept: */* 返回 404）
+   curl -sSL -H "Accept: text/html" -o /dev/null -w "%{http_code}\n" http://<NAS_IP>:<PORT>/
+   ```
+
+> **提示**：部分应用首次启动会生成默认管理员账号（如 Sun-Panel 默认 `admin@sun.cc` / `12345678`），请查看容器日志或登录后第一时间改密。
 
 ---
 
-## 四、步骤 3：接入小米 App 入口与定时保活
+## 五、步骤 4：接入统一 `app-keep`（小米 App 入口 + 保活）
 
-把占位符替换为实际值即可套用到任意 Web 容器：
+所有自装 Web 应用（`dockge`、`sunpanel`、`uptimekuma` 等，不含独立维护挂载修复的 `ha-keep`）已合并由单一服务 **`/data/app-keep/`** 统一保活，具备：
+- **单一 `app-keep.timer`** + `fcntl.flock` 文件锁，杜绝多定时器并发写覆盖 `u<UID>.list`；
+- **`id` 与 `container` 解耦**（支持上游带连字符的容器名）；
+- **统一居中卡片模板 `template.html`**（已修复小米 Electron 窗口偏移问题：`html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }` + `display: flex; align-items: center; justify-content: center;`）；
+- **内容差异写盘 & 完整字段校验**（自动补齐 `enable`/`install`/`status`/`info`/`frontend`/`resource` 全量字段）。
 
-| 占位符 | 含义 | Portainer 示例 | Dockge 示例 |
-| :--- | :--- | :--- | :--- |
-| `<APP_ID>` | 插件唯一 ID（小写字母） | `portainer` | `dockge` |
-| `<APP_NAME>` | App 中显示的名称 | `Portainer CE` | `Dockge` |
-| `<DESC>` | 副标题/简介 | `Docker 容器可视化管理中心` | `Docker Compose 轻量编排管理` |
-| `<UID>` | 主账号纯数字 UID（从 `u<UID>.list` 获取） | — | — |
-| `<NAS_IP>` | 小米 NAS 局域网 IP | 如 `192.168.x.x` | 如 `192.168.x.x` |
-| `<PORT>` | 容器对外 Web 端口 | `9001` | `5001` |
-| `<SORT_ID>` | 排序与插件 ID（避开已有值） | `97`（HA 为 `98`） | `96` |
+### 为新应用添加 App 入口只需 3 步
 
-### 1. 备份清单与 2323 安全写入
+1. **备份插件清单**：
+   ```bash
+   cp /data/plugin/u<UID>.list /data/plugin/u<UID>.list.bak-$(date +%Y%m%d-%H%M%S)
+   ```
+2. **放图标并登记进 `/data/app-keep/apps.json`**：
+   - 放一张 `192×192` PNG 图标到 `/data/app-keep/icons/<APP_ID>.icon`（权限 `0644`）。
+   - 在 `/data/app-keep/apps.json` 的 `"apps"` 数组中追加一项（`sortid` 取未占用值）：
+     ```json
+     {
+       "id": "<APP_ID>",
+       "container": "<CONTAINER_NAME>",
+       "name": "<APP_NAME>",
+       "desc": "<DESC>",
+       "port": <PORT>,
+       "sortid": <SORT_ID>
+     }
+     ```
+3. **触发一次巡检并验收**：
+   ```bash
+   systemctl start app-keep.service
 
-```bash
-cp /data/plugin/u<UID>.list /data/plugin/u<UID>.list.bak-$(date +%Y%m%d-%H%M%S)
-```
+   # 1. timer 活跃（注意 .service 为 Type=oneshot，跑完呈 inactive 属正常，以 timer 与 status.json 为准）
+   systemctl is-active app-keep.timer
 
-经 `2323` PTY 一次发送长文本会被行缓冲截断，**统一按 200 字符分块 base64 写入**，解码后 `chmod`：
+   # 2. 状态 JSON（ok=true，目标应用 container="running"、errors=[]）
+   cat /data/app-keep/status.json
 
-```python
-import base64
+   # 3. 软链、PNG 图标与 CGI 输出（含 overflow: hidden 与绿点「保活守护正常」）
+   ls -la /data/plugin/www/u<UID>/<APP_ID> /data/plugin/www/icon/<APP_ID>.icon
+   file /data/plugin/www/icon/<APP_ID>.icon
+   /home/u<UID>/plugin/<APP_ID>/src/ui/<APP_ID>.cgi | grep -E "Content-Type|overflow: hidden|保活守护"
 
-def upload_cmds(remote_path, raw_bytes, mode="0644"):
-    b64 = base64.b64encode(raw_bytes).decode("ascii")
-    cmds = ["rm -f /tmp/appkeep.b64"]
-    for i in range(0, len(b64), 200):
-        cmds.append(f'printf "%s" "{b64[i:i+200]}" >> /tmp/appkeep.b64')
-    cmds.append(
-        f"base64 -d /tmp/appkeep.b64 > {remote_path} && chmod {mode} {remote_path} && rm -f /tmp/appkeep.b64"
-    )
-    return cmds
-```
+   # 4. 清单关键字段核验（预期：True True running）
+   /usr/bin/python3 -c "import json; p=json.load(open('/data/plugin/u<UID>.list'))['<APP_ID>']; print(p['enable'], p['install'], p['status'], p['info']['name'], p['frontend']['sortid'])"
+   ```
 
-### 2. 六份资产契约（源资产放 `/data/<APP_ID>-keep/`，先 `mkdir -p`；两个 systemd unit 放 `/etc/systemd/system/`）
-
-| 文件 | 权限 | 作用与要点 |
-| :--- | :--- | :--- |
-| `<APP_ID>.icon` | `0644` | 有效 PNG（推荐 `192×192`）；巡检复制到 `/data/plugin/www/icon/<APP_ID>.icon` |
-| `index.html` | `0644` | 启动卡片页；`__STATUS_HTML__` 为状态占位；按钮指向 `http://<NAS_IP>:<PORT>/`；图标引用 `/plugin/icon/<APP_ID>.icon` |
-| `<APP_ID>.cgi` | `0755` | 标准 CGI：先输出 `Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n`，再读 `index.html`，把 `status.json`（`ok`/`time`/`errors`）渲染为绿点（`ok=true`）或黄点写入占位 |
-| `ensure.py` | `0755` | 巡检自愈：查容器状态 → 把 `index.html` 与 `<APP_ID>.cgi` 补到 `/home/u<UID>/plugin/<APP_ID>/src/ui/` → 软链 `/data/plugin/www/u<UID>/<APP_ID>` 指向该 ui 目录 → 复制图标 → 原子写 `/data/plugin/u<UID>.list`（不存在则初始化为 `{}`）→ 原子写 `status.json`；`--uninstall` 只移除清单中的该键 |
-| `/etc/systemd/system/<APP_ID>-keep.service` | `0644` | `Type=oneshot`、`ExecStart=/usr/bin/python3 /data/<APP_ID>-keep/ensure.py`、`After=local-fs.target docker.service` |
-| `/etc/systemd/system/<APP_ID>-keep.timer` | `0644` | 开机 `OnBootSec=45s` + `OnUnitActiveSec=5min` 触发 `Unit=<APP_ID>-keep.service`，`WantedBy=timers.target` |
-
-注意事项：
-
-- **`.list` 必需字段**：条目至少含 `name`、`version`、`icon`（`/plugin/icon/<APP_ID>.icon`）、`frontend.url`（相对路径 `/index.html`）、非空 `resource`（`http://<NAS_IP>:<PORT>/`）、`permission: ["admin"]`、`autograde: false`、`progress: "100"`、整型 `timestamp`；缺字段 App 端会解析异常或不显示图标。整份清单必须读改写后原子落盘，不能只追加一行。插件 Web 服务按 `/data/plugin/www/u<UID>/<APP_ID>/<APP_ID>.cgi` 执行同名 CGI。
-- **更新资产**：`ensure.py` 只在目标缺失时复制；改了 `index.html` 或 `.cgi` 后，先删 `/home/u<UID>/plugin/<APP_ID>/src/ui/` 下旧文件，再 `systemctl start <APP_ID>-keep.service`。
-- **源码模板（本文不再手贴源码）**：开发版 `02_src/s08_ha_keep/tools/s08_01_keep.py`、公开仓 `minas_root/ha_keep.py`。五份模板常量为 `_INDEX_HTML`、`_CGI`、`_ENSURE`、`_SERVICE`、`_TIMER`，由 `render_assets(uid, host, pool, ha_port)` 统一渲染；其中 `list_entry()` 即上面必需字段的已验证样例，HA 版图标由 `ensure.py` 从 `http://127.0.0.1:<HA_PORT>/static/icons/favicon-192x192.png` 拉取并写入 `homeassistant.icon`，其他应用替换图标来源即可。照它替换 `APP_ID`/`APP_NAME`/`PORT` 等占位即可得到 6 份资产。
+无需重启 NAS 或插件服务，在小米 App / 桌面端下拉刷新或退出重进即可看到图标（仅局域网访问有效）。
 
 ---
 
-## 五、步骤 4：启用保活与完整验收
+## 六、步骤 5：卸载与回退
+
+### 1. 移除单个应用的 App 入口（保留容器与数据）
+
+1. 先执行单应用卸载移除清单条目并清理其目录：
+   ```bash
+   /usr/bin/python3 /data/app-keep/ensure.py --uninstall <APP_ID> && \
+   rm -rf /data/app-keep/icons/<APP_ID>.icon \
+          /home/u<UID>/plugin/<APP_ID> \
+          /data/plugin/www/u<UID>/<APP_ID> \
+          /data/plugin/www/icon/<APP_ID>.icon
+   ```
+2. 再从 `/data/app-keep/apps.json` 中删除该应用条目，并执行 `systemctl start app-keep.service` 刷新状态。
+
+### 2. 卸载对应 Docker 容器
 
 ```bash
-systemctl daemon-reload
-systemctl enable --now <APP_ID>-keep.timer
-systemctl start <APP_ID>-keep.service
-
-# 1. 定时任务活跃（预期 active；.service 为 Type=oneshot，跑完 inactive 属正常，以 timer 与 status.json 为准）
-systemctl is-active <APP_ID>-keep.timer
-
-# 2. 巡检状态 JSON（预期 ok=true、errors=[]）
-cat /data/<APP_ID>-keep/status.json
-
-# 3. 软链接与图标格式（预期软链指向 ui 目录，图标为有效 PNG）
-ls -la /data/plugin/www/u<UID>/<APP_ID> /data/plugin/www/icon/<APP_ID>.icon
-file /data/plugin/www/icon/<APP_ID>.icon 2>/dev/null || true
-
-# 4. CGI 动态渲染正常（预期含 Content-Type 与绿点「保活守护正常」）
-/home/u<UID>/plugin/<APP_ID>/src/ui/<APP_ID>.cgi | grep -E "Content-Type|保活守护"
-
-# 5. 清单关键字段核验（预期 False 100 /index.html True）
-/usr/bin/python3 -c "import json; p=json.load(open('/data/plugin/u<UID>.list'))['<APP_ID>']; print(p.get('autograde'), p.get('progress'), p['frontend']['url'], bool(p.get('resource')))"
+# 通过 Dockge 停止并删除堆栈容器（不动 /nas/pool0/dockge/stacks/<APP_ID>/ 数据目录）
+/data/docker/docker exec dockge docker compose -f /nas/pool0/dockge/stacks/<APP_ID>/compose.yaml down
 ```
 
-- **App 生效方式**：无需重启 NAS 或插件服务；小米 App / 桌面端实时读取 `u<UID>.list`，**下拉刷新或退出重进 App** 即可看到图标。点击入口跳转 `http://<NAS_IP>:<PORT>/`（**仅局域网可用**，外网穿透不转发自定义端口）。
-
----
-
-![Dockge 小米 App 入口与保活状态](dockge-entry.png)
-
-## 六、步骤 5：彻底卸载
-
-### 1. 仅卸载 App 入口与保活（保留 Docker 容器）
+### 3. 回退镜像加速配置（如需）
 
 ```bash
-/usr/bin/python3 /data/<APP_ID>-keep/ensure.py --uninstall && \
-systemctl disable --now <APP_ID>-keep.timer && \
-rm -rf /etc/systemd/system/<APP_ID>-keep.* \
-       /data/<APP_ID>-keep \
-       /home/u<UID>/plugin/<APP_ID> \
-       /data/plugin/www/u<UID>/<APP_ID> \
-       /data/plugin/www/icon/<APP_ID>.icon && \
-systemctl daemon-reload
-```
-
-### 2. 同时卸载容器与数据
-
-```bash
-# Portainer CE
-/data/docker/docker rm -f portainer && rm -rf /data/portainer
-
-# Dockge（想保留 stacks 目录中的编排文件就只删 /data/dockge）
-/data/docker/docker rm -f dockge && rm -rf /data/dockge
+rm -f /etc/systemd/system/docker.service.d/10-registry-mirrors.conf /data/bin/docker-mirror-apply /etc/docker/daemon.json
+cp -p /data/bin/backups/mi_docker.before-smart-pull.bak /etc/config/mi_docker
+systemctl daemon-reload && systemctl restart docker
 ```
 
 ---
@@ -212,8 +236,8 @@ systemctl daemon-reload
 
 | 现象 | 原因 | 处理方式 |
 | :--- | :--- | :--- |
-| `docker: 未找到命令` | 默认 `PATH` 不含 Docker 目录 | 改用完整路径 `/data/docker/docker` |
-| 绑定 `9000` 端口失败 | `127.0.0.1:9000` 已被本机服务占用 | 换用空闲端口（如 `9001:9000`） |
-| Portainer 初始化要 `Setup Token` | `2.45+` 版本新增安全校验 | `/data/docker/docker logs portainer` 拷贝 `setup_token=` 后的值 |
-| 写入 `.list` 后 App 里看不到图标 | 缺少必需字段（`autograde`/`progress`/`timestamp`/`permission`/非空 `resource`/`frontend.url`），或未整份原子写入 | 用 `render_assets()` 生成的 `ensure.py` 重写条目，退出重进 App 刷新 |
-| Portainer 无中文界面 | 官方 CE 版仅提供英文 | 浏览器右键「翻译为中文」，或改用自带原生中文的 Dockge |
+| `docker: 未找到命令` | 系统/systemd 默认 `PATH` 不含 Docker | 改用绝对路径 `/data/docker/docker` |
+| 写 `/etc/docker/daemon.json` 不生效 | 固件脚本动态生成 `/tmp/dockerd/daemon.json` 且含 jshn bug | 运行 `/data/bin/smart-pull --refresh-daemon && systemctl restart docker` |
+| `curl http://<IP>:3002/` 返回 404 | 部分 SPA（如 Sun-Panel v2）校验 `Accept` 头 | 改用 `curl -H "Accept: text/html" ...` 或浏览器访问 |
+| 桌面端系统内置图标变默认黄色文件夹 | Windows 桌面端（Electron）本地缓存异常 | 彻底退出桌面端后清理 `%APPDATA%\SmartStorage\{Cache,Code Cache,GPUCache,blob_storage,Session Storage}` |
+| 11:05 / 23:05 后自装 App 图标短暂消失 | 小米官方每日两次插件对账 | 无需干预，`app-keep.timer` 5 分钟内自动补回 |

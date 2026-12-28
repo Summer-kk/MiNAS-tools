@@ -2,6 +2,7 @@
 
 > 本文件面向协助用户在自有小米智能存储（RP05）上完成体检、Docker 应用或 Home Assistant 部署的 AI Agent（如 Claude Code、Codex、Cursor、Antigravity 等）。
 > **在执行任何操作前，请先通读本文档与对应专题指南。**
+> **命令前缀按仓库形态区分**：本开发仓（根目录含 `main.py`）统一用 `python -m minas_root <参数>`；公开源码仓与单文件发布包（根目录无 `main.py`）用 `python -m minas_root <参数>`。下文按公开仓写法给出。
 
 ---
 
@@ -13,7 +14,7 @@
    - 严禁修改、升级或替换 `/data/docker/` 下的原厂 Docker 二进制与 `/etc/config/mi_docker`、`/lib/systemd/system/docker.service`；
    - 严禁往只读满载的根分区 `/` 安装宿主机面板（如 1Panel、宝塔等），所有扩展应用一律容器化。
 3. **优先调用本仓库自带护栏的受控命令**：
-   - 安全体检、提权、还原、清理、Home Assistant 保活与远程访问，**优先调用 `python -m minas_root`（源码树内可用 `python -m minas_root`）的内置子命令**，不要手写高危覆盖脚本绕过 6 档安全护栏。
+   - 安全体检、提权、还原、清理、Home Assistant 保活与远程访问，**优先调用本工具的内置子命令（开发仓 `python -m minas_root`，公开仓/发布包 `python -m minas_root`）**，不要手写高危覆盖脚本绕过 6 档安全护栏。
 4. **凭据与隐私零泄漏**：
    - 禁止把用户设备的真实内网 IP、账号 UID、设备 DID、桌面端证书、WebDAV 口令、SSH 私钥写入仓库文件、公开 Issue 或对话外发记录。
 5. **收尾必做安全提醒**：
@@ -56,7 +57,7 @@ python -m minas_root --host <NAS_IP>
     python -m minas_root --ha-keep --host <NAS_IP>
     python -m minas_root --ha-remote --host <NAS_IP>
     ```
-- **安装其他 Docker 应用（如 Portainer / Dockge）并接入小米 App 入口**：先完整阅读 [DOCKER_APP_GUIDE.md](DOCKER_APP_GUIDE.md)，所有大体积数据挂载到 `/nas/pool0/...`，6 份保活资产放在 `/data/<app>-keep/`，资产契约与源码模板见该指南第四节。
+- **安装其他 Docker 应用（如 Portainer / Dockge 或任意 Compose 服务）并接入小米 App 入口**：先完整阅读 [DOCKER_APP_GUIDE.md](DOCKER_APP_GUIDE.md)，按第四节通过 Dockge 堆栈部署（大体积数据挂载到 `/nas/pool0/...`），再按第五节接入统一 `app-keep` 实现小米 App 入口与保活。
 
 ### 第 4 步：逐项验收与安全收尾
 1. 核验目标容器状态（`/data/docker/docker ps`）、页面可访问性与预期功能；

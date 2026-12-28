@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -148,6 +149,11 @@ class RenderTests(unittest.TestCase):
                        "ICON_URL = \"http://127.0.0.1:%d/static/icons/favicon-192x192.png\""
                        " % HA_PORT", "HA_PORT = %d" % PORT):
             self.assertIn(needle, source)
+        # 设备 systemd 的 PATH 不含 /data/docker，Docker 调用必须是绝对路径优先
+        self.assertIn('DOCKER_BIN = ("/data/docker/docker" if '
+                      'os.path.isfile("/data/docker/docker")', source)
+        self.assertIn('shutil.which("docker")', source)
+        self.assertNotIn('["docker",', source)
 
     def test_systemd_units(self):
         service = self.assets["ha-keep.service"]
@@ -189,6 +195,20 @@ class EnsureScriptTests(unittest.TestCase):
         self.assets = keep.render_assets(UID, HOST, POOL, PORT)
         self.ns = load_module(self.assets["ensure.py"], "ensure.py")
 
+    def test_docker_bin_prefers_device_path_then_falls_back_to_path(self):
+        with mock.patch.object(os.path, "isfile", return_value=True), \
+                mock.patch.object(shutil, "which", return_value="/usr/bin/docker"):
+            ns = load_module(self.assets["ensure.py"], "ensure.py")
+        self.assertEqual(ns["DOCKER_BIN"], "/data/docker/docker")
+        with mock.patch.object(os.path, "isfile", return_value=False), \
+                mock.patch.object(shutil, "which", return_value="/usr/bin/docker"):
+            ns = load_module(self.assets["ensure.py"], "ensure.py")
+        self.assertEqual(ns["DOCKER_BIN"], "/usr/bin/docker")
+        with mock.patch.object(os.path, "isfile", return_value=False), \
+                mock.patch.object(shutil, "which", return_value=None):
+            ns = load_module(self.assets["ensure.py"], "ensure.py")
+        self.assertEqual(ns["DOCKER_BIN"], "docker")
+
     def test_list_entry_is_compatible_and_uninstall_only_removes_key(self):
         with Isolation() as tmp:
             listing = tmp / ("u%s.list" % UID)
@@ -222,11 +242,12 @@ class EnsureScriptTests(unittest.TestCase):
                 return 0, ""
 
             self.ns["CONFIG_PATH"] = str(config)
+            self.ns["DOCKER_BIN"] = "/data/docker/docker"
             self.ns["_run"] = fake_run
             self.ns["config_mount_type"] = lambda: "tmpfs"
             result = self.ns["repair_mount"]()
             self.assertTrue(result["restarted"])
-            self.assertEqual(calls, [["docker", "restart", "homeassistant"]])
+            self.assertEqual(calls, [["/data/docker/docker", "restart", "homeassistant"]])
 
             calls.clear()
             self.ns["config_mount_type"] = lambda: "bind"
@@ -238,6 +259,22 @@ class EnsureScriptTests(unittest.TestCase):
             result = self.ns["repair_mount"]()
             self.assertFalse(result["config"])
             self.assertIsNone(result["mount"])
+
+    def test_config_mount_type_uses_docker_bin(self):
+        calls = []
+
+        def fake_run(args, timeout=120):
+            calls.append(args)
+            return 0, "bind"
+
+        self.ns["DOCKER_BIN"] = "/data/docker/docker"
+        self.ns["_run"] = fake_run
+        self.assertEqual(self.ns["config_mount_type"](), "bind")
+        self.assertEqual(calls[0][:2], ["/data/docker/docker", "inspect"])
+        self.assertIn('{{if eq .Destination "/config"}}', calls[0][3])
+        self.assertEqual(calls[0][-1], "homeassistant")
+        self.ns["_run"] = lambda args, timeout=120: (1, "not found")
+        self.assertIsNone(self.ns["config_mount_type"]())
 
     def test_icon_is_fetched_via_urllib_when_missing(self):
         with Isolation() as tmp:
